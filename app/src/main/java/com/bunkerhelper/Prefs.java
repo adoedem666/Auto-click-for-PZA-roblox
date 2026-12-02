@@ -52,6 +52,7 @@ public final class Prefs {
     private static final String OLD_DEATH_TEXT = "you died|respawn|you are dead";
     public static final int D_DEATH_RESUME = 2000;
 
+    public static final String PANEL_SHOWN = "panel_shown"; // panel sedang ditampilkan (untuk dipulihkan)
     public static final String PANEL_X = "panel_x";
     public static final String PANEL_Y = "panel_y";
 

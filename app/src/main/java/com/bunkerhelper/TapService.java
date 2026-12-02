@@ -68,7 +68,11 @@ public class TapService extends AccessibilityService {
 
     private final Runnable refresher = new Runnable() {
         @Override public void run() {
-            updatePanel();
+            try {
+                updatePanel();
+            } catch (Throwable e) {
+                CrashLog.note(TapService.this, "panel", e);
+            }
             if (panel != null) main.postDelayed(this, 300);
         }
     };
@@ -78,12 +82,18 @@ public class TapService extends AccessibilityService {
     @Override
     protected void onServiceConnected() {
         super.onServiceConnected();
+        CrashLog.install(this);
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         instance = this;
         alive = true;
         autoThread = new Thread(this::autoLoop, "auto-tap");
         autoThread.setDaemon(true);
         autoThread.start();
+        // panel sempat tampil tapi aplikasi berhenti mendadak -> munculkan lagi
+        if (Prefs.get(this).getBoolean(Prefs.PANEL_SHOWN, false)) {
+            showPanel();
+            toast("Bunker Helper sempat berhenti mendadak. Panel dimunculkan lagi; nyalakan lagi AUTO BUNKER / AUTO TAP.");
+        }
     }
 
     @Override public void onAccessibilityEvent(AccessibilityEvent event) { }
@@ -197,7 +207,8 @@ public class TapService extends AccessibilityService {
                 }
             } catch (InterruptedException e) {
                 return;
-            } catch (Exception e) {
+            } catch (Throwable e) {
+                CrashLog.note(this, "auto tap", e);
                 try { Thread.sleep(500); } catch (InterruptedException ie) { return; }
             }
         }
@@ -342,6 +353,7 @@ public class TapService extends AccessibilityService {
                 toast("Panel gagal ditampilkan: " + e.getMessage());
                 return;
             }
+            Prefs.get(this).edit().putBoolean(Prefs.PANEL_SHOWN, true).apply();
             main.post(refresher);
         });
     }
@@ -423,6 +435,7 @@ public class TapService extends AccessibilityService {
 
     /** Dipanggil dari aplikasi ("Hentikan semua") / notifikasi: tutup semuanya. */
     public void hidePanel() {
+        Prefs.get(this).edit().putBoolean(Prefs.PANEL_SHOWN, false).apply();
         main.post(() -> {
             State.running = false;
             State.autoRunning = false;

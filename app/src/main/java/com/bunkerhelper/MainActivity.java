@@ -43,7 +43,7 @@ public class MainActivity extends Activity {
     private SharedPreferences sp;
     private LinearLayout root;
     private LinearLayout advanced;
-    private TextView chkA11y, chkNotif, chkCapture, chkQ, chkA;
+    private TextView chkA11y, chkNotif, chkCapture, chkQ, chkA, crashWarn, errText;
     private Button a11yBtn, restrictedBtn, notifBtn, tileBtn, advBtn;
     private CheckBox r1On, r2On, regOn, gateOn, deathOn;
     private EditText deathText, deathResume;
@@ -65,6 +65,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        CrashLog.install(this);
         sp = Prefs.get(this);
 
         ScrollView scroll = new ScrollView(this);
@@ -74,6 +75,10 @@ public class MainActivity extends Activity {
         root.setPadding(pad, pad, pad, pad * 2);
         scroll.addView(root);
         setContentView(scroll);
+
+        crashWarn = small("");
+        crashWarn.setTextColor(0xFFD32F2F);
+        crashWarn.setTypeface(Typeface.DEFAULT_BOLD);
 
         // ---------------------------------------------------------- persiapan
         header("Persiapan (sekali saja)");
@@ -189,6 +194,16 @@ public class MainActivity extends Activity {
         small("Gambar = bagian layar yang terakhir dibaca. Tulisannya harus tegak (tidak terbalik).");
         liveText = small("-");
 
+        header("Catatan error");
+        errText = small("-");
+        errText.setTextIsSelectable(true);
+        LinearLayout er = row();
+        er.addView(button("Salin catatan", v -> copyErrors()), weight());
+        er.addView(button("Hapus catatan", v -> {
+            sp.edit().remove(CrashLog.LAST_CRASH).remove(CrashLog.LAST_CRASH_AT).remove(CrashLog.LAST_ERROR).apply();
+            toast("Catatan dihapus.");
+        }), weight());
+
         root = mainRoot;
     }
 
@@ -237,6 +252,34 @@ public class MainActivity extends Activity {
         }
     }
 
+    private String errorReport() {
+        String c = sp.getString(CrashLog.LAST_CRASH, null);
+        String e = sp.getString(CrashLog.LAST_ERROR, null);
+        StringBuilder b = new StringBuilder();
+        b.append("Bunker Helper v").append(versionName()).append(" | Android ").append(Build.VERSION.RELEASE)
+                .append(" | ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL).append('\n');
+        if (c != null) {
+            b.append("\nCRASH (").append(new java.util.Date(sp.getLong(CrashLog.LAST_CRASH_AT, 0))).append("):\n").append(c);
+        }
+        if (e != null) b.append("\nERROR TERAKHIR:\n").append(e);
+        if (c == null && e == null) b.append("Tidak ada catatan error.");
+        return b.toString();
+    }
+
+    private String versionName() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Exception ex) {
+            return "?";
+        }
+    }
+
+    private void copyErrors() {
+        android.content.ClipboardManager cm = getSystemService(android.content.ClipboardManager.class);
+        cm.setPrimaryClip(android.content.ClipData.newPlainText("Bunker Helper error", errorReport()));
+        toast("Catatan error disalin. Tempel (paste) ke chat untuk dikirim.");
+    }
+
     private void toggleAdvanced() {
         advOpen = !advOpen;
         advanced.setVisibility(advOpen ? View.VISIBLE : View.GONE);
@@ -268,6 +311,16 @@ public class MainActivity extends Activity {
         // nilai yang bisa berubah dari panel
         r1On.setChecked(sp.getBoolean(Prefs.R1_ON, true));
         r2On.setChecked(sp.getBoolean(Prefs.R2_ON, true));
+
+        long crashAt = sp.getLong(CrashLog.LAST_CRASH_AT, 0);
+        if (crashAt > 0) {
+            crashWarn.setVisibility(View.VISIBLE);
+            crashWarn.setText("\u26A0 Aplikasi pernah berhenti mendadak (" + new java.util.Date(crashAt)
+                    + "). Buka Pengaturan lanjutan > Catatan error, tekan \"Salin catatan\", lalu kirim ke Claude.");
+        } else {
+            crashWarn.setVisibility(View.GONE);
+        }
+        if (advOpen) errText.setText(errorReport());
 
         boolean a11y = TapService.instance != null;
         setCheck(chkA11y, a11y, "Aksesibilitas aktif", "Aksesibilitas belum aktif (wajib, untuk mengetuk)");

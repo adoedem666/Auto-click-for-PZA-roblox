@@ -79,6 +79,7 @@ public class CaptureService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        CrashLog.install(this);
         if (intent != null && ACTION_STOP.equals(intent.getAction())) {
             // tombol "Stop semua" di notifikasi
             State.running = false;
@@ -261,7 +262,7 @@ public class CaptureService extends Service {
     // ------------------------------------------------------------------ orientasi otomatis
 
     private Text ocr(Bitmap bmp, int rotation) throws Exception {
-        return Tasks.await(recognizer.process(InputImage.fromBitmap(bmp, rotation)), 5, TimeUnit.SECONDS);
+        return Tasks.await(recognizer.process(InputImage.fromBitmap(bmp, rotation)), 15, TimeUnit.SECONDS);
     }
 
     /** Skor "tulisan yang masuk akal": jumlah huruf di baris yang punya >= 3 huruf. */
@@ -457,9 +458,17 @@ public class CaptureService extends Service {
                             if (region == null && doOcr) {
                                 full = lastAll; // sudah dibaca seluruh layar di atas
                             } else {
+                                // dibaca dengan ukuran setengah: tulisan layar mati besar, jadi tetap terbaca
+                                // dan jauh lebih ringan (hemat memori & baterai)
                                 StringBuilder sb = new StringBuilder();
-                                Text dres = ocr(up, 0);
-                                for (Text.TextBlock b : dres.getTextBlocks()) sb.append(b.getText()).append('\n');
+                                Bitmap small = Bitmap.createScaledBitmap(up,
+                                        Math.max(2, up.getWidth() / 2), Math.max(2, up.getHeight() / 2), true);
+                                try {
+                                    Text dres = ocr(small, 0);
+                                    for (Text.TextBlock b : dres.getTextBlocks()) sb.append(b.getText()).append('\n');
+                                } finally {
+                                    if (small != up) small.recycle();
+                                }
                                 full = sb.toString();
                             }
                             if (Matcher.match(Matcher.norm(full), td)) {
@@ -552,8 +561,14 @@ public class CaptureService extends Service {
                 }
             } catch (InterruptedException e) {
                 break;
-            } catch (Exception e) {
-                State.status = "Error: " + e.getMessage();
+            } catch (Throwable e) {
+                // jangan sampai aplikasi berhenti: catat, lalu coba lagi
+                if (e instanceof OutOfMemoryError) {
+                    State.debugBitmap = null;
+                    System.gc();
+                }
+                State.status = "Error: " + e;
+                CrashLog.note(this, "baca layar", e);
                 try { Thread.sleep(500); } catch (InterruptedException ie) { break; }
             }
 
