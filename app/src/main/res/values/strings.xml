@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Bunker Helper</string>
+    <string name="a11y_label">Bunker Helper (ketuk otomatis)</string>
+    <string name="a11y_desc">Dipakai untuk mengetuk layar secara otomatis (tombol Enter Bunker, tombol bunker, auto tap) dan menampilkan panel melayang. Aplikasi ini tidak membaca isi aplikasi lain lewat Aksesibilitas.</string>
+</resources>
