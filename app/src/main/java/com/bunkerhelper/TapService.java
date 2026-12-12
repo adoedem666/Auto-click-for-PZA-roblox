@@ -60,8 +60,11 @@ public class TapService extends AccessibilityService {
     private boolean minimized = false;
 
     // mode atur posisi
-    private TextView markerQ, markerA;
-    private WindowManager.LayoutParams lpQ, lpA;
+    private TextView markerQ;
+    private WindowManager.LayoutParams lpQ;
+    private final TextView[] markerA = new TextView[Prefs.AUTO_MAX];
+    private final WindowManager.LayoutParams[] lpA = new WindowManager.LayoutParams[Prefs.AUTO_MAX];
+    private TextView pointsView;
     private FrameLayout regionBox;
     private WindowManager.LayoutParams lpR;
     private boolean markersVisible = false;
@@ -113,6 +116,8 @@ public class TapService extends AccessibilityService {
     }
 
     private void shutdown() {
+        // dimatikan dengan normal (mis. Aksesibilitas dimatikan): bukan "berhenti mendadak"
+        try { Prefs.get(this).edit().putBoolean(Prefs.PANEL_SHOWN, false).apply(); } catch (Throwable ignored) { }
         alive = false;
         State.running = false;
         State.autoRunning = false;
@@ -191,16 +196,23 @@ public class TapService extends AccessibilityService {
                         Thread.sleep(100);
                         continue;
                     }
-                    int x = sp.getInt(Prefs.AUTO_X, -1);
-                    int y = sp.getInt(Prefs.AUTO_Y, -1);
                     int iv = Math.max(50, sp.getInt(Prefs.AUTO_INTERVAL, Prefs.D_AUTO_INTERVAL));
-                    if (x < 0 || y < 0) {
+                    int count = Prefs.autoCount(sp);
+                    boolean any = false;
+                    // satu putaran: ketuk A1, A2, ... bergantian, lalu jeda
+                    for (int i = 0; i < count && State.autoRunning; i++) {
+                        int x = sp.getInt(Prefs.ak(Prefs.AUTO_X, i), -1);
+                        int y = sp.getInt(Prefs.ak(Prefs.AUTO_Y, i), -1);
+                        if (x < 0 || y < 0) continue; // titik baru yang belum diatur
+                        any = true;
+                        if (tapBlocking(x, y, 25)) State.autoCount++; // ketukan singkat = lebih kecil peluang terpotong
+                    }
+                    if (!any) {
                         State.autoRunning = false;
-                        toast("Atur dulu titik A: buka Detail > Atur posisi, geser lingkaran biru A.");
+                        toast("Atur dulu titik auto tap: buka Detail > Atur posisi & area, geser lingkaran biru A1.");
                         main.post(this::updatePanel);
                         continue;
                     }
-                    if (tapBlocking(x, y, 25)) State.autoCount++; // ketukan singkat = lebih kecil peluang terpotong
                     Thread.sleep(iv);
                 } else {
                     Thread.sleep(100);
@@ -354,6 +366,7 @@ public class TapService extends AccessibilityService {
                 return;
             }
             Prefs.get(this).edit().putBoolean(Prefs.PANEL_SHOWN, true).apply();
+            main.removeCallbacks(refresher); // jangan sampai ada dua penyegar jalan bersamaan
             main.post(refresher);
         });
     }
@@ -389,6 +402,24 @@ public class TapService extends AccessibilityService {
         ivRow.addView(intervalView, weight(0));
         ivRow.addView(plus);
 
+        // jumlah titik auto tap: − / +
+        LinearLayout ptRow = new LinearLayout(this);
+        ptRow.setOrientation(LinearLayout.HORIZONTAL);
+        ptRow.setGravity(Gravity.CENTER_VERTICAL);
+        Button ptMinus = button("−", 14);
+        tint(ptMinus, 0xFF424242, Color.WHITE);
+        ptMinus.setOnClickListener(v -> stepPoints(-1));
+        Button ptPlus = button("+", 14);
+        tint(ptPlus, 0xFF1565C0, Color.WHITE);
+        ptPlus.setOnClickListener(v -> stepPoints(1));
+        pointsView = new TextView(this);
+        pointsView.setTextColor(Color.WHITE);
+        pointsView.setTextSize(12);
+        pointsView.setGravity(Gravity.CENTER);
+        ptRow.addView(ptMinus);
+        ptRow.addView(pointsView, weight(0));
+        ptRow.addView(ptPlus);
+
         posBtn = button("Atur posisi & area", 12);
         tint(posBtn, 0xFFFFEB3B, Color.BLACK);
         posBtn.setOnClickListener(v -> toggleMarkers());
@@ -400,6 +431,7 @@ public class TapService extends AccessibilityService {
 
         detail.addView(ruleRow, fill(4));
         detail.addView(ivRow, fill(6));
+        detail.addView(ptRow, fill(6));
         detail.addView(posBtn, fill(6));
         detail.addView(detailStatus);
     }
@@ -488,8 +520,8 @@ public class TapService extends AccessibilityService {
         if (State.autoRunning) {
             State.autoRunning = false;
         } else {
-            if (Prefs.get(this).getInt(Prefs.AUTO_X, -1) < 0) {
-                toast("Atur dulu titik A: buka Detail > Atur posisi & area, geser lingkaran biru A, lalu Selesai.");
+            if (Prefs.autoSetCount(Prefs.get(this)) == 0) {
+                toast("Atur dulu titik auto tap: buka Detail > Atur posisi & area, geser lingkaran biru A1, lalu Selesai.");
                 if (!detailOpen) toggleDetail();
                 return;
             }
@@ -531,6 +563,8 @@ public class TapService extends AccessibilityService {
             st = "Masuk: " + shortTxt(State.s1, 22) + "\nPasang: " + shortTxt(State.s2, 22);
         } else if (paused) {
             st = "Auto tap dijeda: karakter sedang tidak hidup";
+        } else if (State.autoRunning && !State.capturing && sp.getBoolean(Prefs.DEATH_ON, true)) {
+            st = "Auto tap jalan (" + State.autoCount + "x)\nTanpa rekam layar: TIDAK dijeda saat mati";
         } else if (State.autoRunning) {
             st = "Auto tap jalan (" + State.autoCount + "x)";
         } else {
@@ -545,6 +579,7 @@ public class TapService extends AccessibilityService {
             r2Btn.setText("Pasang bunker: " + (r2 ? "ON" : "OFF"));
             tint(r2Btn, r2 ? 0xFF2E7D32 : 0xFF424242, Color.WHITE);
             intervalView.setText("Auto tap tiap " + sp.getInt(Prefs.AUTO_INTERVAL, Prefs.D_AUTO_INTERVAL) + " ms");
+            pointsView.setText("Titik auto tap: " + Prefs.autoCount(sp) + " (maks " + Prefs.AUTO_MAX + ")");
             posBtn.setText(markersVisible ? "Selesai (simpan posisi)" : "Atur posisi & area");
             String full = State.capturing ? State.status : "Rekam layar belum aktif.";
             detailStatus.setText(full + "\nKetukan: masuk " + State.r1Count + " | pasang " + State.r2Count
@@ -682,16 +717,81 @@ public class TapService extends AccessibilityService {
         makeDraggable(markerQ, markerQ, lpQ, () -> saveMarker(markerQ, lpQ, Prefs.R2_X, Prefs.R2_Y, Prefs.R2_MX, Prefs.R2_MY));
         try { wm.addView(markerQ, lpQ); } catch (Exception e) { markerQ = null; }
 
-        markerA = makeMarker("A", 0xCC1E88E5);
-        lpA = overlayParams(sp.getInt(Prefs.AUTO_MX, real.x / 2 + size), sp.getInt(Prefs.AUTO_MY, real.y / 2 - size / 2), size, size);
-        makeDraggable(markerA, markerA, lpA, () -> saveMarker(markerA, lpA, Prefs.AUTO_X, Prefs.AUTO_Y, Prefs.AUTO_MX, Prefs.AUTO_MY));
-        try { wm.addView(markerA, lpA); } catch (Exception e) { markerA = null; }
+        int count = Prefs.autoCount(sp);
+        for (int i = 0; i < count; i++) addAutoMarker(i, sp, real);
 
         markersVisible = true;
         toast((reg ? "KOTAK KUNING: tutupi tombol hijau Enter/Exit Bunker (tarik sudut kanan-bawah untuk ubah ukuran).\n" : "")
                 + "Q MERAH: taruh di tombol skill Bunker.\n"
-                + "A BIRU: taruh di tempat auto tap.\n"
+                + "A1" + (count > 1 ? "-A" + count : "") + " BIRU: taruh di tempat auto tap (tambah titik dengan + di Detail).\n"
                 + "Lalu tekan 'Selesai'.");
+    }
+
+    /** Lingkaran biru untuk titik auto tap ke-i (A1, A2, ...). */
+    private void addAutoMarker(int i, SharedPreferences sp, Point real) {
+        if (markerA[i] != null) return;
+        int size = dp(56);
+        // titik baru: di kanan tengah layar, digeser sedikit per titik supaya tidak bertumpuk
+        int defX = Math.min(real.x - size, real.x / 2 + size + i * (size + dp(8)));
+        int defY = real.y / 2 - size / 2;
+        final TextView m = makeMarker("A" + (i + 1), 0xCC1E88E5);
+        final WindowManager.LayoutParams lp = overlayParams(
+                sp.getInt(Prefs.ak(Prefs.AUTO_MX, i), defX), sp.getInt(Prefs.ak(Prefs.AUTO_MY, i), defY), size, size);
+        makeDraggable(m, m, lp, () -> saveAutoMarker(i));
+        try {
+            wm.addView(m, lp);
+        } catch (Exception e) {
+            return;
+        }
+        markerA[i] = m;
+        lpA[i] = lp;
+    }
+
+    private void saveAutoMarker(int i) {
+        saveMarker(markerA[i], lpA[i], Prefs.ak(Prefs.AUTO_X, i), Prefs.ak(Prefs.AUTO_Y, i),
+                Prefs.ak(Prefs.AUTO_MX, i), Prefs.ak(Prefs.AUTO_MY, i));
+    }
+
+    private void removeAutoMarker(int i) {
+        if (markerA[i] != null) {
+            try { wm.removeView(markerA[i]); } catch (Exception ignored) { }
+        }
+        markerA[i] = null;
+        lpA[i] = null;
+    }
+
+    /** Tambah (+1) atau kurangi (-1) titik auto tap. */
+    private void stepPoints(int dir) {
+        SharedPreferences sp = Prefs.get(this);
+        int count = Prefs.autoCount(sp);
+        if (dir > 0) {
+            if (count >= Prefs.AUTO_MAX) {
+                toast("Maksimal " + Prefs.AUTO_MAX + " titik auto tap.");
+                return;
+            }
+            int i = count; // titik baru
+            sp.edit().putInt(Prefs.AUTO_COUNT, count + 1).apply();
+            if (markersVisible) {
+                addAutoMarker(i, sp, realSize());
+                toast("Geser lingkaran biru A" + (i + 1) + " ke tempat yang mau diketuk, lalu tekan 'Selesai'.");
+            } else {
+                showMarkers(); // sudah menampilkan petunjuk sendiri
+            }
+        } else {
+            if (count <= 1) {
+                toast("Minimal 1 titik auto tap.");
+                return;
+            }
+            int i = count - 1; // titik terakhir dihapus
+            removeAutoMarker(i);
+            sp.edit()
+                    .putInt(Prefs.AUTO_COUNT, count - 1)
+                    .remove(Prefs.ak(Prefs.AUTO_X, i)).remove(Prefs.ak(Prefs.AUTO_Y, i))
+                    .remove(Prefs.ak(Prefs.AUTO_MX, i)).remove(Prefs.ak(Prefs.AUTO_MY, i))
+                    .apply();
+            toast("Titik A" + (i + 1) + " dihapus.");
+        }
+        updatePanel();
     }
 
     private void hideMarkers() {
@@ -700,10 +800,11 @@ public class TapService extends AccessibilityService {
             try { wm.removeView(markerQ); } catch (Exception ignored) { }
             markerQ = null;
         }
-        if (markerA != null) {
-            saveMarker(markerA, lpA, Prefs.AUTO_X, Prefs.AUTO_Y, Prefs.AUTO_MX, Prefs.AUTO_MY);
-            try { wm.removeView(markerA); } catch (Exception ignored) { }
-            markerA = null;
+        for (int i = 0; i < Prefs.AUTO_MAX; i++) {
+            if (markerA[i] != null) {
+                saveAutoMarker(i);
+                removeAutoMarker(i);
+            }
         }
         if (regionBox != null) {
             saveRegion();

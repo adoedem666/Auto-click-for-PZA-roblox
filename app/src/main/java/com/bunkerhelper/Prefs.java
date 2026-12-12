@@ -26,6 +26,27 @@ public final class Prefs {
     public static final String AUTO_Y = "auto_y";
     public static final String AUTO_MX = "auto_mx";
     public static final String AUTO_MY = "auto_my";
+    /** Jumlah titik auto tap (A1..A5). Diketuk bergantian dalam satu putaran, lalu jeda AUTO_INTERVAL. */
+    public static final String AUTO_COUNT = "auto_count";
+    public static final int AUTO_MAX = 5;
+
+    /** Kunci per titik auto tap: titik 0 (A1) memakai kunci lama ("auto_x"), titik berikutnya "auto_x_1", dst. */
+    public static String ak(String base, int i) {
+        return i == 0 ? base : base + "_" + i;
+    }
+
+    public static int autoCount(SharedPreferences sp) {
+        return Math.max(1, Math.min(AUTO_MAX, sp.getInt(AUTO_COUNT, 1)));
+    }
+
+    /** Berapa titik auto tap yang sudah diberi posisi. */
+    public static int autoSetCount(SharedPreferences sp) {
+        int n = 0;
+        for (int i = 0; i < autoCount(sp); i++) {
+            if (sp.getInt(ak(AUTO_X, i), -1) >= 0 && sp.getInt(ak(AUTO_Y, i), -1) >= 0) n++;
+        }
+        return n;
+    }
 
     public static final String SCAN_MS = "scan_ms";
 

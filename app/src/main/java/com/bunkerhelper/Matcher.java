@@ -29,11 +29,17 @@ public final class Matcher {
         return out.toArray(new String[0]);
     }
 
+    /**
+     * Toleransi salah baca hanya untuk tulisan panjang (>= 8 huruf). Untuk tulisan pendek seperti
+     * "back in", toleransi 1 huruf membuat kata biasa ikut cocok ("attacking", "tracking", "packing").
+     */
+    private static final int FUZZY_MIN = 8;
+
     /** t sudah dinormalisasi. */
     public static boolean match(String t, String[] targets) {
         for (String a : targets) {
             if (t.contains(a)) return true;
-            if (a.length() >= 6) {
+            if (a.length() >= FUZZY_MIN) {
                 int tol = Math.max(1, a.length() / 8);
                 for (int i = 0; i + a.length() <= t.length(); i++) {
                     int miss = 0;

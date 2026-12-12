@@ -143,11 +143,13 @@ public class MainActivity extends Activity {
         r2Cooldown = edit(String.valueOf(sp.getInt(Prefs.R2_COOLDOWN, Prefs.D_R2_COOLDOWN)), true);
 
         header("Auto tap");
-        small("Nyala / mati lewat tombol AUTO TAP di panel. Titik A diatur di panel: Detail > Atur posisi & area.");
-        label("Jeda antar ketukan (ms) - bisa juga diubah di panel dengan \u2212 / +:");
+        small("Nyala / mati lewat tombol AUTO TAP di panel. Titik A1, A2, ... diatur di panel: Detail > Atur posisi & area. "
+                + "Tambah / kurangi titik dengan \u2212 / + di Detail (maks " + Prefs.AUTO_MAX + "). "
+                + "Setiap putaran semua titik diketuk bergantian, lalu jeda di bawah.");
+        label("Jeda antar putaran (ms) - bisa juga diubah di panel dengan \u2212 / +:");
         autoInterval = edit(String.valueOf(sp.getInt(Prefs.AUTO_INTERVAL, Prefs.D_AUTO_INTERVAL)), true);
         deathOn = check("Jeda auto tap saat karakter mati", sp.getBoolean(Prefs.DEATH_ON, true));
-        small("Kalau tulisan di bawah terlihat di layar (misalnya layar \"You Died\"), auto tap berhenti sementara, "
+        small("Kalau tulisan di bawah terlihat di layar (misalnya \"Spectating\" / \"Back next wave\"), auto tap berhenti sementara, "
                 + "lalu lanjut sendiri setelah tulisan hilang. Ini mencegah skill tersangkut saat mati. Butuh izin rekam layar.");
         label("Tulisan saat mati (pisahkan dengan | ; sesuaikan dengan tulisan di game Anda):");
         deathText = edit(sp.getString(Prefs.DEATH_TEXT, Prefs.D_DEATH_TEXT), false);
@@ -334,8 +336,9 @@ public class MainActivity extends Activity {
 
         setCheck(chkQ, sp.getInt(Prefs.R2_X, -1) >= 0, "Titik Q (tombol Bunker) sudah diatur",
                 "Titik Q belum diatur (di panel: Detail > Atur posisi & area)");
-        setCheck(chkA, sp.getInt(Prefs.AUTO_X, -1) >= 0, "Titik A (auto tap) sudah diatur",
-                "Titik A belum diatur (hanya perlu jika pakai auto tap)");
+        int setPts = Prefs.autoSetCount(sp);
+        setCheck(chkA, setPts > 0, "Titik auto tap sudah diatur (" + setPts + " titik)",
+                "Titik auto tap belum diatur (hanya perlu jika pakai auto tap)");
         setCheck(chkCapture, State.capturing, "Rekam layar aktif", "Rekam layar belum aktif (akan diminta saat panel dibuka)");
 
         if (advOpen) {
