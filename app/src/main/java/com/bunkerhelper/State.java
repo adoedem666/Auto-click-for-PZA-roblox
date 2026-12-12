@@ -4,9 +4,9 @@ package com.bunkerhelper;
 public final class State {
     private State() { }
 
-    /** true = aturan & auto tap sedang jalan (tombol MULAI di panel). */
+    /** true = AUTO BUNKER jalan (masuk & pasang bunker; tombol AUTO BUNKER di panel). */
     public static volatile boolean running = false;
-    /** true = auto tap jalan (tombol AUTO TAP di panel, terpisah dari aturan). */
+    /** true = auto tap jalan (tombol AUTO TAP di panel, terpisah dari AUTO BUNKER). */
     public static volatile boolean autoRunning = false;
     /** true = rekam layar (OCR) aktif. */
     public static volatile boolean capturing = false;

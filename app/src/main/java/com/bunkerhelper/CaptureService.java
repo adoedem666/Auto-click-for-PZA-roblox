@@ -49,6 +49,7 @@ public class CaptureService extends Service {
     private static final int MAX_SIDE = 1600;        // resolusi rekaman (sisi terpanjang)
     private static final float GREEN_MIN = 0.08f;     // minimal 8% piksel hijau = tombol prompt ada
     private static final long ORIENT_RECHECK_MS = 20000;
+    private static final long ORIENT_NOTEXT_MAX_MS = 10000;
 
     public static volatile CaptureService instance;
 
@@ -70,9 +71,9 @@ public class CaptureService extends Service {
     private float lastGreenPct = 0f;
 
     // orientasi gambar rekaman
-    private boolean orientKnown = false;
     private boolean flip = false;
-    private long orientCheckedAt = 0;
+    private long orientNextAt = 0;   // kapan arah gambar dicek lagi (0 = segera)
+    private int orientNoText = 0;    // berapa kali berturut-turut tidak ada tulisan
 
     @Override
     public IBinder onBind(Intent intent) { return null; }
@@ -154,9 +155,20 @@ public class CaptureService extends Service {
 
     @Override
     public void onDestroy() {
+        // rekam layar berhenti sendiri (bukan lewat "Stop semua"): beri tahu, jangan diam-diam
+        boolean wasCapturing = State.capturing;
+        boolean bunkerWasOn = State.running;
+        boolean autoStillOn = State.autoRunning;
         alive = false;
         State.capturing = false;
         State.running = false;
+        if (wasCapturing && (bunkerWasOn || autoStillOn)) {
+            String msg = "Rekam layar berhenti."
+                    + (bunkerWasOn ? " AUTO BUNKER dimatikan." : "")
+                    + (autoStillOn && Prefs.get(this).getBoolean(Prefs.DEATH_ON, true)
+                        ? " Auto tap tetap jalan, tapi TIDAK dijeda saat karakter mati." : "");
+            android.widget.Toast.makeText(getApplicationContext(), msg, android.widget.Toast.LENGTH_LONG).show();
+        }
         instance = null;
         if (engine != null) engine.interrupt();
         try { if (vd != null) vd.release(); } catch (Exception ignored) { }
@@ -206,7 +218,8 @@ public class CaptureService extends Service {
         int rot = display().getRotation();
         if (rot != lastRotation) {
             lastRotation = rot;
-            orientKnown = false;
+            orientNextAt = 0;
+            orientNoText = 0;
             haveResult = false;
             lastHit = null;
         }
@@ -220,7 +233,8 @@ public class CaptureService extends Service {
         try { old.close(); } catch (Exception ignored) { }
         haveResult = false;
         lastHit = null;
-        orientKnown = false;
+        orientNextAt = 0;
+        orientNoText = 0;
     }
 
     private Bitmap grab() {
@@ -282,18 +296,26 @@ public class CaptureService extends Service {
     private boolean decideFlip(Bitmap raw, int mode, long now) throws Exception {
         if (mode == 1) return false;
         if (mode == 2) return true;
-        if (orientKnown && now - orientCheckedAt < ORIENT_RECHECK_MS) return flip;
-        int a = letterScore(ocr(raw, 0));
-        int b = letterScore(ocr(raw, 180));
+        if (now < orientNextAt) return flip;
+        // dibaca dengan ukuran setengah: cukup untuk menentukan arah, jauh lebih ringan
+        Bitmap small = Bitmap.createScaledBitmap(raw,
+                Math.max(2, raw.getWidth() / 2), Math.max(2, raw.getHeight() / 2), true);
+        int a, b;
+        try {
+            a = letterScore(ocr(small, 0));
+            b = letterScore(ocr(small, 180));
+        } finally {
+            if (small != raw) small.recycle();
+        }
         if (a == 0 && b == 0) {
-            // belum ada tulisan di layar: coba lagi sebentar lagi
-            orientKnown = true;
-            orientCheckedAt = now - ORIENT_RECHECK_MS + 2000;
+            // belum ada tulisan di layar: coba lagi nanti, makin lama makin jarang (2, 4, 8, 10 dtk)
+            orientNextAt = now + Math.min(ORIENT_NOTEXT_MAX_MS, 2000L << Math.min(3, orientNoText));
+            orientNoText++;
             return flip;
         }
         flip = b > a;
-        orientKnown = true;
-        orientCheckedAt = now;
+        orientNoText = 0;
+        orientNextAt = now + ORIENT_RECHECK_MS;
         return flip;
     }
 
@@ -455,8 +477,9 @@ public class CaptureService extends Service {
                         if (deathOn && td.length > 0 && State.autoRunning && now0 - lastDeathCheck >= 700) {
                             lastDeathCheck = now0;
                             String full;
-                            if (region == null && doOcr) {
-                                full = lastAll; // sudah dibaca seluruh layar di atas
+                            if (region == null) {
+                                // tanpa kotak kuning, seluruh layar sudah dibaca di atas (paling lama 0,3 dtk lalu)
+                                full = lastAll;
                             } else {
                                 // dibaca dengan ukuran setengah: tulisan layar mati besar, jadi tetap terbaca
                                 // dan jauh lebih ringan (hemat memori & baterai)

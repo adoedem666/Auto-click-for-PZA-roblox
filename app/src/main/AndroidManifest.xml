@@ -25,7 +25,6 @@
             android:name=".LaunchActivity"
             android:excludeFromRecents="true"
             android:exported="false"
-            android:noHistory="false"
             android:taskAffinity=""
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
