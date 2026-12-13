@@ -3,6 +3,7 @@ package com.bunkerhelper;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -12,6 +13,7 @@ import android.graphics.Matrix;
 import android.graphics.PixelFormat;
 import android.graphics.Point;
 import android.graphics.Rect;
+import android.graphics.drawable.Icon;
 import android.hardware.display.DisplayManager;
 import android.hardware.display.VirtualDisplay;
 import android.media.Image;
@@ -22,8 +24,8 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
-import android.os.SystemClock;
 import android.view.Display;
+import android.widget.Toast;
 
 import com.google.android.gms.tasks.Tasks;
 import com.google.mlkit.vision.common.InputImage;
@@ -33,12 +35,20 @@ import com.google.mlkit.vision.text.TextRecognizer;
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions;
 
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 
 /**
  * Layanan latar depan: merekam layar, cek warna hijau (cepat), baca teks (OCR ML Kit),
- * lalu menjalankan aturan 1 dan aturan 2.
+ * lalu menjalankan aturan 1 (tulisan muncul) dan aturan 2 (tulisan hilang).
+ *
+ * Hemat baterai:
+ * - hanya area pilihan yang dibaca (area 1, dan area 2 kalau dipisah),
+ * - kalau tidak ada tombol hijau di area, OCR tidak dijalankan,
+ * - kalau area tidak berubah, hasil OCR lama dipakai lagi (OCR ulang paling lama tiap 1 detik),
+ * - saat game tidak aktif, layar tidak dibaca.
  */
 public class CaptureService extends Service {
 
@@ -46,10 +56,13 @@ public class CaptureService extends Service {
     public static final String EXTRA_DATA = "data";
     public static final String ACTION_STOP = "com.bunkerhelper.STOP";
     private static final String CHANNEL = "capture";
-    private static final int MAX_SIDE = 1600;        // resolusi rekaman (sisi terpanjang)
-    private static final float GREEN_MIN = 0.08f;     // minimal 8% piksel hijau = tombol prompt ada
+    private static final int MAX_SIDE = 1600;          // resolusi rekaman (sisi terpanjang)
+    private static final float GREEN_MIN = 0.08f;       // minimal 8% piksel hijau = tombol prompt ada
     private static final long ORIENT_RECHECK_MS = 20000;
     private static final long ORIENT_NOTEXT_MAX_MS = 10000;
+    private static final long STALE_MS = 2000;          // hasil lebih tua dari ini dianggap basi
+    private static final long FORCE_OCR_MS = 1000;      // OCR ulang minimal tiap 1 detik walau area sama
+    private static final int THUMB_TOL = 12;            // beda kecerahan per kotak kecil = "berubah"
 
     public static volatile CaptureService instance;
 
@@ -62,13 +75,6 @@ public class CaptureService extends Service {
     private volatile boolean alive = false;
 
     private int realW, realH, capW, capH, dpi, lastRotation = -1;
-
-    // hasil terakhir (dipakai lagi jika layar tidak berubah)
-    private boolean haveResult = false;
-    private Point lastHit = null;     // posisi tulisan aturan 1 (koordinat layar)
-    private String lastAll = "";
-    private boolean lastGreen = false;
-    private float lastGreenPct = 0f;
 
     // orientasi gambar rekaman
     private boolean flip = false;
@@ -83,8 +89,7 @@ public class CaptureService extends Service {
         CrashLog.install(this);
         if (intent != null && ACTION_STOP.equals(intent.getAction())) {
             // tombol "Stop semua" di notifikasi
-            State.running = false;
-            State.autoRunning = false;
+            State.stopAll();
             TapService ts = TapService.instance;
             if (ts != null) ts.hidePanel();
             stopSelf();
@@ -103,7 +108,7 @@ public class CaptureService extends Service {
             projection = null;
         }
         if (projection == null) {
-            State.status = "Gagal memulai rekam layar.";
+            State.log("Gagal memulai rekam layar");
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -115,13 +120,14 @@ public class CaptureService extends Service {
         try {
             setupCapture();
         } catch (Exception e) {
-            State.status = "Gagal merekam layar: " + e.getMessage();
+            State.log("Gagal merekam layar: " + e.getMessage());
             stopSelf();
             return START_NOT_STICKY;
         }
         instance = this;
         alive = true;
         State.capturing = true;
+        State.log("Rekam layar aktif");
         engine = new Thread(this::engineLoop, "ocr-engine");
         engine.start();
         return START_NOT_STICKY;
@@ -130,13 +136,13 @@ public class CaptureService extends Service {
     private void startAsForeground() {
         NotificationManager nm = getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Rekam layar", NotificationManager.IMPORTANCE_LOW));
-        android.app.PendingIntent piPanel = android.app.PendingIntent.getActivity(this, 1,
+        PendingIntent piPanel = PendingIntent.getActivity(this, 1,
                 new Intent(this, LaunchActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                android.app.PendingIntent.FLAG_IMMUTABLE | android.app.PendingIntent.FLAG_UPDATE_CURRENT);
-        android.app.PendingIntent piStop = android.app.PendingIntent.getService(this, 2,
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        PendingIntent piStop = PendingIntent.getService(this, 2,
                 new Intent(this, CaptureService.class).setAction(ACTION_STOP),
-                android.app.PendingIntent.FLAG_IMMUTABLE | android.app.PendingIntent.FLAG_UPDATE_CURRENT);
-        android.graphics.drawable.Icon ic = android.graphics.drawable.Icon.createWithResource(this, android.R.drawable.ic_menu_view);
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        Icon ic = Icon.createWithResource(this, android.R.drawable.ic_menu_view);
         Notification n = new Notification.Builder(this, CHANNEL)
                 .setContentTitle("Bunker Helper aktif")
                 .setContentText("Ketuk untuk menampilkan panel")
@@ -157,17 +163,21 @@ public class CaptureService extends Service {
     public void onDestroy() {
         // rekam layar berhenti sendiri (bukan lewat "Stop semua"): beri tahu, jangan diam-diam
         boolean wasCapturing = State.capturing;
-        boolean bunkerWasOn = State.running;
-        boolean autoStillOn = State.autoRunning;
+        boolean r1 = State.isOn(State.F_R1), r2 = State.isOn(State.F_R2);
+        boolean tapStill = State.isOn(State.F_AUTO) || State.isOn(State.F_HOLD);
         alive = false;
         State.capturing = false;
-        State.running = false;
-        if (wasCapturing && (bunkerWasOn || autoStillOn)) {
-            String msg = "Rekam layar berhenti."
-                    + (bunkerWasOn ? " AUTO BUNKER dimatikan." : "")
-                    + (autoStillOn && Prefs.get(this).getBoolean(Prefs.DEATH_ON, true)
-                        ? " Auto tap tetap jalan, tapi TIDAK dijeda saat karakter mati." : "");
-            android.widget.Toast.makeText(getApplicationContext(), msg, android.widget.Toast.LENGTH_LONG).show();
+        State.setOn(State.F_R1, false);
+        State.setOn(State.F_R2, false);
+        if (wasCapturing) {
+            State.log("Rekam layar berhenti");
+            if (r1 || r2 || tapStill) {
+                String msg = "Rekam layar berhenti."
+                        + (r1 || r2 ? " Aturan 1 / 2 dimatikan." : "")
+                        + (tapStill && Prefs.get(this).getBoolean(Prefs.DEATH_ON, true)
+                            ? " Auto tap / tahan tetap jalan, tapi TIDAK dijeda saat karakter mati." : "");
+                Toast.makeText(getApplicationContext(), msg, Toast.LENGTH_LONG).show();
+            }
         }
         instance = null;
         if (engine != null) engine.interrupt();
@@ -220,8 +230,7 @@ public class CaptureService extends Service {
             lastRotation = rot;
             orientNextAt = 0;
             orientNoText = 0;
-            haveResult = false;
-            lastHit = null;
+            resetJobs();
         }
         Point p = realSize();
         if (p.x == realW && p.y == realH) return;
@@ -231,10 +240,9 @@ public class CaptureService extends Service {
         vd.resize(capW, capH, dpi);
         vd.setSurface(reader.getSurface());
         try { old.close(); } catch (Exception ignored) { }
-        haveResult = false;
-        lastHit = null;
         orientNextAt = 0;
         orientNoText = 0;
+        resetJobs();
     }
 
     private Bitmap grab() {
@@ -319,99 +327,253 @@ public class CaptureService extends Service {
         return flip;
     }
 
-    // ------------------------------------------------------------------ warna hijau
-
-    private static float greenFraction(Bitmap bmp, Rect c) {
-        int w = c.width(), h = c.height();
-        if (w <= 0 || h <= 0) return 0f;
-        int step = Math.max(2, Math.min(w, h) / 30);
-        int total = 0, green = 0;
-        for (int y = c.top; y < c.bottom; y += step) {
-            for (int x = c.left; x < c.right; x += step) {
-                int p = bmp.getPixel(x, y);
-                int r = (p >> 16) & 0xFF, g = (p >> 8) & 0xFF, b = p & 0xFF;
-                total++;
-                if (g >= 140 && g - r >= 60 && g - b >= 60) green++;
-            }
-        }
-        return total == 0 ? 0f : (float) green / total;
-    }
-
-    // ------------------------------------------------------------------ OCR + aturan
-
-    private static String fmt(long ms) {
-        return String.format(Locale.US, "%.1f", ms / 1000.0);
-    }
+    // ------------------------------------------------------------------ area, warna hijau, gambar mini
 
     /** Area baca dalam koordinat gambar rekaman (null = seluruh layar). */
-    private Rect regionInCapture(SharedPreferences sp, int bw, int bh) {
+    private Rect regionInCapture(SharedPreferences sp, int area, int bw, int bh) {
         if (!sp.getBoolean(Prefs.REG_ON, true)) return null;
-        int rw = sp.getInt(Prefs.REG_W, 0), rh = sp.getInt(Prefs.REG_H, 0);
+        int rw = sp.getInt(Prefs.rk(area, "w"), 0), rh = sp.getInt(Prefs.rk(area, "h"), 0);
         if (rw < 20 || rh < 20) return null;
         // area disimpan saat layar berukuran tertentu (lanskap/potret); abaikan jika berbeda
-        if (sp.getInt(Prefs.REG_SW, -1) != realW || sp.getInt(Prefs.REG_SH, -1) != realH) return null;
+        if (sp.getInt(Prefs.rk(area, "sw"), -1) != realW || sp.getInt(Prefs.rk(area, "sh"), -1) != realH) return null;
         float sx = (float) capW / realW, sy = (float) capH / realH;
-        Rect r = new Rect(
-                Math.round(sp.getInt(Prefs.REG_X, 0) * sx),
-                Math.round(sp.getInt(Prefs.REG_Y, 0) * sy),
-                Math.round((sp.getInt(Prefs.REG_X, 0) + rw) * sx),
-                Math.round((sp.getInt(Prefs.REG_Y, 0) + rh) * sy));
+        int x = sp.getInt(Prefs.rk(area, "x"), 0), y = sp.getInt(Prefs.rk(area, "y"), 0);
+        Rect r = new Rect(Math.round(x * sx), Math.round(y * sy), Math.round((x + rw) * sx), Math.round((y + rh) * sy));
         if (!r.intersect(0, 0, bw, bh)) return null;
         if (r.width() < 8 || r.height() < 8) return null;
         return r;
     }
 
-    private void engineLoop() {
-        long r1LastTap = -1000000;
-        long r2LastTap = -1000000;
-        long lastSeenR2 = SystemClock.uptimeMillis();
+    private int[] pxBuf = new int[0];
+
+    /** Baca piksel area sekali, lalu hitung persen hijau dan gambar mini (rata-rata kecerahan per kotak). */
+    private float scanPixels(Bitmap bmp, Rect c, byte[] thumbOut, int gw, int gh) {
+        int w = c.width(), h = c.height();
+        if (pxBuf.length < w * h) pxBuf = new int[w * h];
+        bmp.getPixels(pxBuf, 0, w, c.left, c.top, w, h);
+        long[] sum = new long[gw * gh];
+        int[] cnt = new int[gw * gh];
+        int total = 0, green = 0;
+        for (int y = 0; y < h; y += 2) {
+            int row = y * w, cy = y * gh / h;
+            for (int x = 0; x < w; x += 2) {
+                int p = pxBuf[row + x];
+                int r = (p >> 16) & 0xFF, g = (p >> 8) & 0xFF, b = p & 0xFF;
+                total++;
+                if (g >= 140 && g - r >= 60 && g - b >= 60) green++;
+                int k = cy * gw + x * gw / w;
+                sum[k] += (r * 77 + g * 150 + b * 29) >> 8;
+                cnt[k]++;
+            }
+        }
+        for (int k = 0; k < gw * gh; k++) thumbOut[k] = (byte) (cnt[k] > 0 ? sum[k] / cnt[k] : 0);
+        return total == 0 ? 0f : (float) green / total;
+    }
+
+    private static boolean sameThumb(byte[] a, byte[] b) {
+        if (a == null || b == null || a.length != b.length) return false;
+        for (int i = 0; i < a.length; i++) if (Math.abs((a[i] & 0xFF) - (b[i] & 0xFF)) > THUMB_TOL) return false;
+        return true;
+    }
+
+    // ------------------------------------------------------------------ hasil baca per area
+
+    /** Satu area yang dibaca. */
+    private static final class Job {
+        byte[] thumb;
         long lastOcr = -1000000;
-        long lastDebug = 0;
-        long lastDeathCheck = -1000000;
-        boolean r2Armed = false;
+        boolean has;
+        String text = "";
+        Point hit;          // posisi tulisan aturan 1 (koordinat layar), null = tidak ada
+        Point center;       // tengah area (koordinat layar)
+        boolean green;
+        boolean useGate;
+    }
+
+    /** Riwayat "terlihat / tidak terlihat" untuk satu aturan. */
+    private static final class Watch {
+        int hit, miss;
+        long lastOk = -1000000, lastSeen = -1000000;
+        String matched = "";
+        Point hitPt;
+
+        boolean fresh(long now) { return now - lastOk <= STALE_MS; }
+
+        void apply(boolean seen, String what, Point pt, long now) {
+            if (now - lastOk > STALE_MS) { hit = 0; miss = 0; } // riwayat lama dibuang
+            if (seen) {
+                if (hit < 1000) hit++;
+                miss = 0;
+                lastSeen = now;
+                matched = what;
+                hitPt = pt;
+            } else {
+                if (miss < 1000) miss++;
+                hit = 0;
+                hitPt = null;
+            }
+            lastOk = now;
+        }
+
+        void reset() {
+            hit = 0;
+            miss = 0;
+            lastOk = -1000000;
+            hitPt = null;
+        }
+    }
+
+    private final Job[] jobs = { new Job(), new Job() };
+    private final Watch wA = new Watch(), wB = new Watch();
+
+    private synchronized void resetJobs() {
+        for (Job j : jobs) { j.has = false; j.thumb = null; j.hit = null; }
+        wA.reset();
+        wB.reset();
+    }
+
+    private static String fmt(long ms) {
+        return String.format(Locale.US, "%.1f", ms / 1000.0);
+    }
+
+    /** Teks asli yang cocok (untuk catatan), atau null. */
+    private static String matchedPart(String all, String raw) {
+        String n = Matcher.norm(all);
+        for (String part : (raw == null ? "" : raw).split("\\|")) {
+            String p = Matcher.norm(part);
+            if (!p.isEmpty() && Matcher.match(n, new String[] { p })) return part.trim();
+        }
+        return null;
+    }
+
+    private void evaluate(int j, boolean share, String r1Raw, String r2Raw, long now) {
+        Job job = jobs[j];
+        if (j == 0) {
+            String m = matchedPart(job.text, r1Raw);
+            boolean seen = job.hit != null || m != null;
+            wA.apply(seen, m != null ? m : "", job.hit != null ? job.hit : job.center, now);
+        }
+        if ((share ? 0 : 1) == j) {
+            boolean seen = (job.useGate && job.green) || matchedPart(job.text, r2Raw) != null;
+            wB.apply(seen, "", null, now);
+        }
+    }
+
+    // ------------------------------------------------------------------ mesin utama
+
+    private void engineLoop() {
+        // aturan 1
+        boolean waitGone = false, announced = false;
+        long r1LastTap = -1000000;
+        // aturan 2
+        boolean prevR2 = false, armed = false, limitLogged = false;
         int r2Taps = 0;
-        boolean prevRunning = false;
+        long r2StartAt = 0, r2LastTap = -1000000;
+        // lain-lain
+        long lastDebug = 0, lastDeathCheck = -1000000;
+        boolean wasPaused = false;
 
         while (alive) {
-            long loopStart = SystemClock.uptimeMillis();
+            long loopStart = State.now();
             SharedPreferences sp = Prefs.get(this);
             int scanMs = Math.max(30, sp.getInt(Prefs.SCAN_MS, Prefs.D_SCAN_MS));
             try {
                 checkRotation();
-                boolean r1On = sp.getBoolean(Prefs.R1_ON, true);
-                boolean r2On = sp.getBoolean(Prefs.R2_ON, true);
+                boolean r1 = State.isOn(State.F_R1), r2 = State.isOn(State.F_R2);
+                boolean share = sp.getBoolean(Prefs.REG_SHARE, true) || !sp.getBoolean(Prefs.REG_ON, true);
                 boolean gateOn = sp.getBoolean(Prefs.GATE_ON, true);
-                int orientMode = sp.getInt(Prefs.ORIENT, 0);
-                String[] t1 = Matcher.parse(sp.getString(Prefs.R1_TEXT, Prefs.D_R1_TEXT));
-                String[] t2 = Matcher.parse(sp.getString(Prefs.R2_TEXT, Prefs.D_R2_TEXT));
-                boolean useGate = false;
-                long ocrMs = -1;
+                boolean deathOn = sp.getBoolean(Prefs.DEATH_ON, true);
+                boolean deathNeed = deathOn && (State.isOn(State.F_AUTO) || State.isOn(State.F_HOLD));
+                String r1Raw = sp.getString(Prefs.R1_TEXT, Prefs.D_R1_TEXT);
+                String r2Raw = sp.getString(Prefs.R2_TEXT, Prefs.D_R2_TEXT);
+                String[] t1 = Matcher.parse(r1Raw);
+                boolean needA = r1 || (share && r2), needB = !share && r2;
 
-                // 1) ambil gambar layar (kalau ada gambar baru)
+                if (r2 && !prevR2) {
+                    // aturan 2 baru dinyalakan
+                    armed = !sp.getBoolean(Prefs.R2_SAFETY, false);
+                    r2Taps = 0;
+                    limitLogged = false;
+                    r2StartAt = loopStart;
+                    r2LastTap = -1000000;
+                }
+                prevR2 = r2;
+                if (!r1) { waitGone = false; announced = false; }
+
+                // ---- game tidak aktif: jangan baca layar, jangan hitung tulisan sebagai hilang
+                if (!State.gameOk) {
+                    if (r1) State.setStatus(State.F_R1, "jeda (game tidak aktif)");
+                    if (r2) State.setStatus(State.F_R2, "jeda (game tidak aktif)");
+                    wasPaused = true;
+                    r2StartAt = State.now();
+                    sleepRest(loopStart, Math.max(scanMs, 150));
+                    continue;
+                }
+                if (wasPaused) {
+                    wasPaused = false;
+                    r2StartAt = State.now();
+                }
+                if (!needA && !needB && !deathNeed) {
+                    State.info = "Tidak ada yang perlu dibaca";
+                    sleepRest(loopStart, 200);
+                    continue;
+                }
+
+                // ---- 1) ambil gambar layar (null = layar tidak berubah sejak gambar terakhir)
+                long ocrMs = -1;
                 Bitmap raw = grab();
-                if (raw != null) {
-                    long now0 = SystemClock.uptimeMillis();
+                long now0 = State.now();
+                if (raw == null) {
+                    // layar diam: pakai hasil terakhir
+                    synchronized (this) {
+                        if (needA && jobs[0].has) evaluate(0, share, r1Raw, r2Raw, now0);
+                        if (needB && jobs[1].has) evaluate(1, share, r1Raw, r2Raw, now0);
+                    }
+                } else {
                     Bitmap up = raw;
-                    if (decideFlip(raw, orientMode, now0)) {
+                    if (decideFlip(raw, sp.getInt(Prefs.ORIENT, 0), now0)) {
                         up = rotate180(raw);
                         raw.recycle();
                     }
                     try {
-                        Rect region = regionInCapture(sp, up.getWidth(), up.getHeight());
-                        Rect crop = region != null ? region : new Rect(0, 0, up.getWidth(), up.getHeight());
-                        useGate = gateOn && region != null;
+                        StringBuilder shown = new StringBuilder();
+                        String fullText = null;
+                        for (int j = 0; j < 2; j++) {
+                            if ((j == 0 && !needA) || (j == 1 && !needB)) continue;
+                            Job job = jobs[j];
+                            Rect region = regionInCapture(sp, j, up.getWidth(), up.getHeight());
+                            Rect crop = region != null ? region : new Rect(0, 0, up.getWidth(), up.getHeight());
+                            float sx = (float) realW / capW, sy = (float) realH / capH;
+                            job.center = new Point(Math.round(crop.exactCenterX() * sx), Math.round(crop.exactCenterY() * sy));
+                            job.useGate = gateOn && region != null;
 
-                        // 2) cek warna hijau (sangat cepat)
-                        lastGreenPct = useGate ? greenFraction(up, crop) : 0f;
-                        lastGreen = useGate && lastGreenPct >= GREEN_MIN;
+                            // 2) piksel area: persen hijau + gambar mini
+                            int gw = Math.max(1, Math.min(32, crop.width() / 8));
+                            int gh = Math.max(1, Math.min(32, crop.height() / 8));
+                            byte[] thumb = new byte[gw * gh];
+                            float green = scanPixels(up, crop, thumb, gw, gh);
+                            job.green = job.useGate && green >= GREEN_MIN;
+                            if (j == 0) State.info = job.useGate ? "hijau " + Math.round(green * 100) + "%" : "tanpa cek warna";
 
-                        boolean doOcr = useGate ? lastGreen : (now0 - lastOcr >= 300);
-                        if (useGate && !lastGreen) {
-                            // tidak ada tombol hijau -> tidak ada prompt, OCR tidak perlu
-                            lastHit = null;
-                            lastAll = "";
-                            haveResult = true;
-                        } else if (doOcr) {
+                            if (job.useGate && !job.green) {
+                                // tidak ada tombol hijau -> tidak ada prompt, OCR tidak perlu
+                                synchronized (this) {
+                                    job.text = "";
+                                    job.hit = null;
+                                    job.has = true;
+                                    job.thumb = null;
+                                    evaluate(j, share, r1Raw, r2Raw, now0);
+                                }
+                                continue;
+                            }
+                            boolean stable = j == 0 ? (wA.hit >= 2 || wA.miss >= 2) : (wB.hit >= 2 || wB.miss >= 2);
+                            if (job.has && stable && now0 - job.lastOcr < FORCE_OCR_MS && sameThumb(job.thumb, thumb)) {
+                                // area tidak berubah: pakai hasil OCR lama
+                                synchronized (this) { evaluate(j, share, r1Raw, r2Raw, now0); }
+                                shown.append(job.text);
+                                continue;
+                            }
+
                             // 3) OCR hanya di area (diperbesar kalau kecil supaya lebih terbaca)
                             Bitmap cropBmp = Bitmap.createBitmap(up, crop.left, crop.top, crop.width(), crop.height());
                             float f = Math.max(1f, Math.min(3f, 900f / Math.max(crop.width(), crop.height())));
@@ -423,39 +585,35 @@ public class CaptureService extends Service {
                             } else {
                                 f = 1f;
                             }
-                            // Android bisa mengembalikan objek gambar yang SAMA (mis. gambar layar terbalik
-                            // + area = layar penuh). Jangan sampai gambar layar ikut dibuang di sini,
-                            // karena masih dipakai untuk cek tulisan mati di bawah.
+                            // Android bisa mengembalikan objek gambar yang SAMA dengan gambar layar.
+                            // Jangan sampai gambar layar ikut dibuang di sini.
                             boolean sameAsScreen = (ocrBmp == up);
-                            long t0 = SystemClock.uptimeMillis();
+                            long t0 = State.now();
                             Text res;
                             try {
                                 res = ocr(ocrBmp, 0);
                             } finally {
                                 if (now0 - lastDebug > 1000) {
                                     lastDebug = now0;
-                                    // disimpan untuk ditampilkan di aplikasi (salinan jika sama dengan gambar layar)
                                     State.debugBitmap = sameAsScreen ? ocrBmp.copy(Bitmap.Config.ARGB_8888, false) : ocrBmp;
                                 } else if (!sameAsScreen) {
                                     ocrBmp.recycle();
                                 }
                             }
-                            ocrMs = SystemClock.uptimeMillis() - t0;
-                            lastOcr = now0;
+                            ocrMs = State.now() - t0;
 
-                            float sx = (float) realW / capW, sy = (float) realH / capH;
                             StringBuilder all = new StringBuilder();
                             Rect hit = null;
                             for (Text.TextBlock b : res.getTextBlocks()) {
                                 for (Text.Line l : b.getLines()) {
                                     all.append(l.getText()).append('\n');
-                                    if (hit == null && t1.length > 0 && l.getBoundingBox() != null
+                                    if (j == 0 && hit == null && t1.length > 0 && l.getBoundingBox() != null
                                             && Matcher.match(Matcher.norm(l.getText()), t1)) {
                                         hit = l.getBoundingBox();
                                     }
                                 }
                             }
-                            if (hit == null && t1.length > 0) {
+                            if (j == 0 && hit == null && t1.length > 0) {
                                 for (Text.TextBlock b : res.getTextBlocks()) {
                                     if (b.getBoundingBox() != null && Matcher.match(Matcher.norm(b.getText()), t1)) {
                                         hit = b.getBoundingBox();
@@ -463,26 +621,29 @@ public class CaptureService extends Service {
                                     }
                                 }
                             }
-                            lastHit = hit == null ? null : new Point(
-                                    Math.round((crop.left + hit.exactCenterX() / f) * sx),
-                                    Math.round((crop.top + hit.exactCenterY() / f) * sy));
-                            lastAll = all.toString();
-                            haveResult = true;
-                            State.lastText = lastAll;
+                            synchronized (this) {
+                                job.hit = hit == null ? null : new Point(
+                                        Math.round((crop.left + hit.exactCenterX() / f) * sx),
+                                        Math.round((crop.top + hit.exactCenterY() / f) * sy));
+                                job.text = all.toString();
+                                job.thumb = thumb;
+                                job.lastOcr = now0;
+                                job.has = true;
+                                evaluate(j, share, r1Raw, r2Raw, now0);
+                            }
+                            if (region == null) fullText = job.text;
+                            if (!share) shown.append("[Area ").append(j + 1).append("]\n");
+                            shown.append(job.text);
                         }
+                        if (shown.length() > 0) State.lastText = shown.toString();
 
-                        // 4) cek tulisan "mati" di seluruh layar (untuk jeda auto tap)
-                        boolean deathOn = sp.getBoolean(Prefs.DEATH_ON, true);
+                        // 4) cek tulisan "mati" di seluruh layar (untuk jeda auto tap & tahan)
                         String[] td = Matcher.parse(sp.getString(Prefs.DEATH_TEXT, Prefs.D_DEATH_TEXT));
-                        if (deathOn && td.length > 0 && State.autoRunning && now0 - lastDeathCheck >= 700) {
+                        if (deathNeed && td.length > 0 && now0 - lastDeathCheck >= 700) {
                             lastDeathCheck = now0;
-                            String full;
-                            if (region == null) {
-                                // tanpa kotak kuning, seluruh layar sudah dibaca di atas (paling lama 0,3 dtk lalu)
-                                full = lastAll;
-                            } else {
+                            String full = fullText;
+                            if (full == null) {
                                 // dibaca dengan ukuran setengah: tulisan layar mati besar, jadi tetap terbaca
-                                // dan jauh lebih ringan (hemat memori & baterai)
                                 StringBuilder sb = new StringBuilder();
                                 Bitmap small = Bitmap.createScaledBitmap(up,
                                         Math.max(2, up.getWidth() / 2), Math.max(2, up.getHeight() / 2), true);
@@ -494,93 +655,124 @@ public class CaptureService extends Service {
                                 }
                                 full = sb.toString();
                             }
-                            if (Matcher.match(Matcher.norm(full), td)) {
-                                State.deathSeenAt = SystemClock.uptimeMillis();
-                            }
+                            if (Matcher.match(Matcher.norm(full), td)) State.deathSeenAt = State.now();
                         }
                     } finally {
                         up.recycle();
                     }
+                    State.info = State.info + " | gambar " + (flip ? "terbalik 180" : "normal")
+                            + (ocrMs >= 0 ? " | OCR " + ocrMs + " ms" : "");
                 }
 
-                long now = SystemClock.uptimeMillis();
-                boolean running = State.running;
+                long now = State.now();
                 TapService ts = TapService.instance;
-                if (running && !prevRunning) {
-                    // baru mulai: aturan 2 baru aktif setelah tulisan bunker terlihat sekali
-                    r2Armed = false;
-                    r2Taps = 0;
-                    lastSeenR2 = now;
-                }
-                prevRunning = running;
 
-                State.info = "Gambar: " + (flip ? "terbalik 180" : "normal")
-                        + (orientMode == 0 ? " (otomatis)" : " (manual)")
-                        + (useGate ? " | hijau " + Math.round(lastGreenPct * 100) + "%" : " | tanpa cek warna")
-                        + (ocrMs >= 0 ? " | OCR " + ocrMs + " ms" : "");
-
-                if (!haveResult) {
-                    State.status = "Menunggu gambar layar...";
-                    lastSeenR2 = now;
-                } else {
-                    // Aturan 1: tulisan muncul -> ketuk tulisan itu
-                    String s1;
-                    if (!r1On) {
-                        s1 = "mati";
-                    } else if (lastHit == null) {
-                        s1 = "menunggu tulisan";
-                    } else {
-                        s1 = "TERLIHAT";
-                        int cd = Math.max(200, sp.getInt(Prefs.R1_COOLDOWN, Prefs.D_R1_COOLDOWN));
-                        if (running && ts != null && now - r1LastTap >= cd) {
-                            if (ts.tapBlocking(lastHit.x, lastHit.y, 60)) State.r1Count++;
-                            r1LastTap = SystemClock.uptimeMillis();
-                            s1 = "TERLIHAT - diketuk";
-                        }
+                // ---- aturan 1: tulisan MUNCUL -> ketuk
+                if (r1) {
+                    String st;
+                    boolean once = sp.getBoolean(Prefs.R1_ONCE, false);
+                    int needHits = sp.getBoolean(Prefs.R1_CONFIRM, true) ? 2 : 1;
+                    int cd = Math.max(200, sp.getInt(Prefs.R1_COOLDOWN, Prefs.D_R1_COOLDOWN));
+                    int target;
+                    Point pt;
+                    String matched;
+                    int hitN, missN;
+                    boolean fresh;
+                    synchronized (this) {
+                        fresh = wA.fresh(now);
+                        hitN = wA.hit;
+                        missN = wA.miss;
+                        pt = wA.hitPt;
+                        matched = wA.matched;
                     }
-
-                    // Aturan 2: tulisan bunker hilang cukup lama -> ketuk Q
-                    boolean r2Seen = (useGate && lastGreen)
-                            || (t2.length > 0 && Matcher.match(Matcher.norm(lastAll), t2));
-                    if (r2Seen) {
-                        lastSeenR2 = now;
-                        r2Armed = true;
-                        r2Taps = 0;
-                    }
-                    if (!running || !r2On) lastSeenR2 = now;
-                    String s2;
-                    if (!r2On) {
-                        s2 = "mati";
-                    } else if (r2Seen) {
-                        s2 = "aman (bunker terlihat)";
+                    target = sp.getInt(Prefs.R1_TARGET, 0);
+                    if (!fresh) {
+                        st = "menunggu hasil baca layar";
                     } else {
-                        int qx = sp.getInt(Prefs.R2_X, -1);
-                        int qy = sp.getInt(Prefs.R2_Y, -1);
-                        int need = sp.getInt(Prefs.R2_ABSENT, Prefs.D_R2_ABSENT);
-                        int cd = sp.getInt(Prefs.R2_COOLDOWN, Prefs.D_R2_COOLDOWN);
-                        long absent = now - lastSeenR2;
-                        if (qx < 0 || qy < 0) {
-                            s2 = "posisi Q belum diatur";
-                        } else if (!running) {
-                            s2 = "bunker tidak terlihat";
-                        } else if (!r2Armed) {
-                            s2 = "tunggu bunker terlihat";
-                        } else if (r2Taps >= Prefs.R2_MAX_TAPS) {
-                            s2 = r2Taps + "x ketuk Q, berhenti";
-                        } else if (absent < need) {
-                            s2 = "hilang " + fmt(absent) + " dtk";
-                        } else if (now - r2LastTap < cd) {
-                            s2 = "ketuk Q lagi " + fmt(cd - (now - r2LastTap)) + " dtk";
+                        if (missN >= 2) { waitGone = false; announced = false; }
+                        if (waitGone) {
+                            st = "sudah diketuk, tunggu tulisan hilang";
+                        } else if (hitN < needHits) {
+                            st = hitN > 0 ? "terlihat, memastikan..." : "menunggu tulisan";
+                        } else if (now - r1LastTap < cd) {
+                            st = "terlihat, ketuk lagi " + fmt(cd - (now - r1LastTap)) + " dtk";
                         } else {
-                            if (ts != null && ts.tapBlocking(qx, qy, 60)) State.r2Count++;
-                            r2Taps++;
-                            r2LastTap = SystemClock.uptimeMillis();
-                            s2 = "HILANG - ketuk Q";
+                            List<int[]> pts = new ArrayList<>();
+                            if (target == 1) pts.addAll(Prefs.points(sp, Prefs.R1P));
+                            else if (pt != null) pts.add(new int[] { pt.x, pt.y });
+                            int press = Math.max(1, sp.getInt(Prefs.R1_PRESS, 60));
+                            boolean ok = false;
+                            for (int i = 0; i < pts.size(); i++) {
+                                if (ts != null && ts.tap(pts.get(i)[0], pts.get(i)[1], press)) ok = true;
+                                if (i < pts.size() - 1) Thread.sleep(150);
+                            }
+                            if (ok) State.inc(State.F_R1);
+                            if (!announced) {
+                                announced = true;
+                                State.log("Aturan 1: \"" + (matched.isEmpty() ? "tulisan" : matched) + "\" terlihat, "
+                                        + (target == 1 ? "ketuk titik T" : "ketuk tulisannya")
+                                        + (ok ? "" : " (gagal mengetuk)"));
+                            }
+                            r1LastTap = State.now();
+                            if (once) waitGone = true;
+                            st = "TERLIHAT - diketuk";
                         }
                     }
-                    State.s1 = s1;
-                    State.s2 = s2;
-                    State.status = "Masuk bunker: " + s1 + "\nPasang bunker: " + s2;
+                    State.setStatus(State.F_R1, st);
+                }
+
+                // ---- aturan 2: tulisan HILANG cukup lama -> ketuk Q
+                if (r2) {
+                    String st;
+                    int need = sp.getInt(Prefs.R2_ABSENT, Prefs.D_R2_ABSENT);
+                    int cd = sp.getInt(Prefs.R2_COOLDOWN, Prefs.D_R2_COOLDOWN);
+                    int max = Math.max(1, sp.getInt(Prefs.R2_MAX, Prefs.D_R2_MAX));
+                    boolean fresh, seen;
+                    long lastSeen;
+                    synchronized (this) {
+                        fresh = wB.fresh(now);
+                        seen = wB.hit > 0;
+                        lastSeen = wB.lastSeen;
+                    }
+                    if (!fresh) {
+                        st = "menunggu hasil baca layar";
+                    } else if (seen) {
+                        if (r2Taps > 0) State.log("Aturan 2: tulisan terlihat lagi, siap lagi");
+                        armed = true;
+                        r2Taps = 0;
+                        limitLogged = false;
+                        st = "aman (bunker terlihat)";
+                    } else if (!armed) {
+                        st = "pengaman: tunggu bunker terlihat sekali";
+                    } else if (r2Taps >= max) {
+                        st = r2Taps + "x ketuk Q, berhenti sampai terlihat lagi";
+                        if (!limitLogged) {
+                            limitLogged = true;
+                            State.log("Aturan 2: sudah " + r2Taps + "x ketuk, berhenti sampai tulisan terlihat lagi");
+                        }
+                    } else {
+                        long absent = now - Math.max(lastSeen, r2StartAt);
+                        if (absent < need) {
+                            st = "hilang " + fmt(absent) + " dtk...";
+                        } else if (now - r2LastTap < cd) {
+                            st = "ketuk Q lagi " + fmt(cd - (now - r2LastTap)) + " dtk";
+                        } else {
+                            List<int[]> qs = Prefs.points(sp, Prefs.R2P);
+                            int press = Math.max(1, sp.getInt(Prefs.R2_PRESS, 60));
+                            boolean ok = false;
+                            for (int i = 0; i < qs.size(); i++) {
+                                if (ts != null && ts.tap(qs.get(i)[0], qs.get(i)[1], press)) ok = true;
+                                if (i < qs.size() - 1) Thread.sleep(150);
+                            }
+                            if (ok) State.inc(State.F_R2);
+                            r2Taps++;
+                            r2LastTap = State.now();
+                            State.log("Aturan 2: tulisan hilang " + fmt(absent) + " dtk, ketuk Q (" + r2Taps + "/" + max + ")"
+                                    + (ok ? "" : " - gagal mengetuk"));
+                            st = "HILANG - ketuk Q";
+                        }
+                    }
+                    State.setStatus(State.F_R2, st);
                 }
             } catch (InterruptedException e) {
                 break;
@@ -588,17 +780,24 @@ public class CaptureService extends Service {
                 // jangan sampai aplikasi berhenti: catat, lalu coba lagi
                 if (e instanceof OutOfMemoryError) {
                     State.debugBitmap = null;
+                    pxBuf = new int[0];
                     System.gc();
                 }
-                State.status = "Error: " + e;
+                State.info = "Error: " + e;
                 CrashLog.note(this, "baca layar", e);
                 try { Thread.sleep(500); } catch (InterruptedException ie) { break; }
             }
 
-            long wait = scanMs - (SystemClock.uptimeMillis() - loopStart);
-            if (wait > 0) {
-                try { Thread.sleep(wait); } catch (InterruptedException e) { break; }
+            try {
+                sleepRest(loopStart, scanMs);
+            } catch (InterruptedException e) {
+                break;
             }
         }
+    }
+
+    private static void sleepRest(long loopStart, long periodMs) throws InterruptedException {
+        long wait = periodMs - (State.now() - loopStart);
+        if (wait > 0) Thread.sleep(wait);
     }
 }

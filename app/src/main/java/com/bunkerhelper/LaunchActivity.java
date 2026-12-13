@@ -9,24 +9,15 @@ import android.widget.Toast;
 /**
  * Layar transparan yang dibuka dari tombol cepat / notifikasi / panel, di atas game.
  * - Biasa: hanya menampilkan panel.
- * - EXTRA_THEN = "bunker": minta izin rekam layar (jika belum), lalu nyalakan AUTO BUNKER.
+ * - EXTRA_FEATURE = nomor fitur: minta izin rekam layar (jika belum), lalu nyalakan fitur itu.
  */
 public class LaunchActivity extends Activity {
 
-    public static final String EXTRA_THEN = "then";
+    public static final String EXTRA_FEATURE = "feature";
     private static final int REQ = 2001;
 
-    private boolean wantBunker() {
-        return "bunker".equals(getIntent().getStringExtra(EXTRA_THEN));
-    }
-
-    private boolean wantAuto() {
-        return "auto".equals(getIntent().getStringExtra(EXTRA_THEN));
-    }
-
-    private void turnOn() {
-        if (wantBunker()) State.running = true;
-        if (wantAuto()) State.autoRunning = true;
+    private int feature() {
+        return getIntent().getIntExtra(EXTRA_FEATURE, -1);
     }
 
     @Override
@@ -40,12 +31,13 @@ public class LaunchActivity extends Activity {
             return;
         }
         ts.showPanel();
-        if (!wantBunker() && !wantAuto()) {
+        int f = feature();
+        if (f < 0 || f > 3) {
             finish();
             return;
         }
         if (State.capturing) {
-            turnOn();
+            State.setOn(f, true);
             finish();
             return;
         }
@@ -62,18 +54,20 @@ public class LaunchActivity extends Activity {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == REQ) {
+            int f = feature();
             if (resultCode == RESULT_OK && data != null) {
                 Intent i = new Intent(this, CaptureService.class);
                 i.putExtra(CaptureService.EXTRA_CODE, resultCode);
                 i.putExtra(CaptureService.EXTRA_DATA, data);
                 startForegroundService(i);
-                turnOn();
-            } else if (wantAuto()) {
-                // tanpa rekam layar, auto tap tetap jalan tapi tidak bisa berhenti sendiri saat mati
-                State.autoRunning = true;
-                Toast.makeText(this, "Izin rekam layar ditolak. Auto tap tetap jalan, tapi TIDAK berhenti sendiri saat karakter mati.", Toast.LENGTH_LONG).show();
+                if (f >= 0 && f <= 3) State.setOn(f, true);
+            } else if (f == State.F_AUTO || f == State.F_HOLD) {
+                // tanpa rekam layar, auto tap / tahan tetap jalan tapi tidak bisa berhenti sendiri saat mati
+                State.setOn(f, true);
+                Toast.makeText(this, "Izin rekam layar ditolak. " + State.NAMES[f]
+                        + " tetap jalan, tapi TIDAK berhenti sendiri saat karakter mati.", Toast.LENGTH_LONG).show();
             } else {
-                Toast.makeText(this, "Izin rekam layar ditolak. AUTO BUNKER butuh izin ini (AUTO TAP tetap bisa).", Toast.LENGTH_LONG).show();
+                Toast.makeText(this, "Izin rekam layar ditolak. Aturan 1 dan 2 butuh izin ini.", Toast.LENGTH_LONG).show();
             }
         }
         finish();
