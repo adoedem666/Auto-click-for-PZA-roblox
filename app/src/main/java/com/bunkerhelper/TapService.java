@@ -56,7 +56,8 @@ public class TapService extends AccessibilityService {
 
     public static volatile TapService instance;
 
-    private static final int[] AUTO_STEPS = { 50, 100, 150, 200, 300, 500, 750, 1000, 1500, 2000, 3000, 5000, 10000 };
+    private static final int[] AUTO_STEPS = { 50, 75, 100, 150, 200, 250, 300, 400, 500, 600, 700, 800, 900, 1000,
+            1200, 1500, 2000, 2500, 3000, 4000, 5000, 7500, 10000 };
     private static final long HOLD_SEG = 200;   // panjang satu potongan jari ditahan (ms)
 
     private static final int DOT_ON = 0xFF66BB6A, DOT_WAIT = 0xFFFFA726, DOT_OFF = 0xFF757575;
@@ -635,7 +636,7 @@ public class TapService extends AccessibilityService {
             SharedPreferences ap = Prefs.app(this);
             panelLp = overlayParams(ap.getInt(Prefs.PANEL_X, dp(12)), ap.getInt(Prefs.PANEL_Y, dp(40)),
                     dp(300), ViewGroup.LayoutParams.WRAP_CONTENT);
-            makeDraggable(titleView, panel, panelLp, this::savePanelPos);
+            makeDraggable(titleView, panel, panelLp, () -> { keepOnScreen(panel, panelLp); savePanelPos(); });
             try {
                 wm.addView(panel, panelLp);
             } catch (Exception e) {
@@ -644,6 +645,7 @@ public class TapService extends AccessibilityService {
                 return;
             }
             ap.edit().putBoolean(Prefs.PANEL_SHOWN, true).apply();
+            panel.post(() -> keepOnScreen(panel, panelLp));
             main.post(refresher);
             if (ap.getBoolean(Prefs.PANEL_MIN, false)) minimizePanel();
         });
@@ -736,17 +738,21 @@ public class TapService extends AccessibilityService {
         inner.setOrientation(LinearLayout.VERTICAL);
 
         // kecepatan auto tap
+        // jeda auto tap: - = jeda lebih pendek (lebih cepat), + = jeda lebih panjang (lebih lambat)
         LinearLayout ivRow = row();
-        // - = lebih lambat, + = lebih cepat
-        TextView minus = chip("−", 14, BTN, Color.WHITE);
-        minus.setOnClickListener(v -> { haptic(v); stepSpeed(-1); });
-        TextView plus = chip("+", 14, BTN, Color.WHITE);
-        plus.setOnClickListener(v -> { haptic(v); stepSpeed(1); });
-        ivText = text(12, Color.WHITE, false);
-        ivText.setGravity(Gravity.CENTER);
+        TextView minus = chip("−", 16, BTN, Color.WHITE);
+        minus.setMinWidth(dp(48));
+        minus.setOnClickListener(v -> { haptic(v); stepInterval(-1); });
+        TextView plus = chip("+", 16, BTN, Color.WHITE);
+        plus.setMinWidth(dp(48));
+        plus.setOnClickListener(v -> { haptic(v); stepInterval(1); });
+        ivText = text(13, Color.WHITE, true);
+        ivText.setPadding(dp(10), 0, 0, 0);
         ivRow.addView(minus);
+        ivRow.addView(plus, wrap(6));
         ivRow.addView(ivText, weight(0));
-        ivRow.addView(plus);
+        TextView ivHint = text(10, TXT_SEC, false);
+        ivHint.setText("Jeda auto tap: − = lebih cepat, + = lebih lambat");
 
         TextView logTitle = text(11, TXT_SEC, true);
         logTitle.setText("Catatan terakhir");
@@ -754,6 +760,7 @@ public class TapService extends AccessibilityService {
         infoView = text(10, 0xFF8E8E8E, false);
 
         inner.addView(ivRow, fill(2));
+        inner.addView(ivHint, fill(4));
         inner.addView(logTitle, fill(10));
         inner.addView(logView, fill(2));
         inner.addView(infoView, fill(8));
@@ -772,27 +779,39 @@ public class TapService extends AccessibilityService {
         detail.setVisibility(detailOpen ? View.VISIBLE : View.GONE);
         moreBtn.setText(detailOpen ? "Tutup ▴" : "Lainnya ▾");
         updatePanel();
+        panel.post(() -> keepOnScreen(panel, panelLp));
     }
 
-    /** dir > 0 = lebih cepat (jeda lebih pendek), dir < 0 = lebih lambat. */
-    private void stepSpeed(int dir) {
+    /** dir < 0 = jeda lebih pendek (lebih cepat), dir > 0 = jeda lebih panjang (lebih lambat). */
+    private void stepInterval(int dir) {
         SharedPreferences sp = Prefs.get(this);
         int cur = sp.getInt(Prefs.AUTO_INTERVAL, Prefs.D_AUTO_INTERVAL);
-        int next = Prefs.stepValue(AUTO_STEPS, cur, -dir);
-        if (next == cur) toast(dir > 0 ? "Sudah paling cepat." : "Sudah paling lambat.");
+        int next = Prefs.stepValue(AUTO_STEPS, cur, dir);
+        if (next == cur) {
+            toast(dir < 0 ? "Sudah paling cepat (" + cur + " ms)." : "Sudah paling lambat (" + cur + " ms).");
+            return;
+        }
         sp.edit().putInt(Prefs.AUTO_INTERVAL, next).apply();
+        State.log("Jeda auto tap: " + next + " ms");
         lastSpeedText = null;
         updatePanel();
     }
 
     private static String speedText(int intervalMs) {
-        double perSec = 1000.0 / Math.max(1, intervalMs);
-        String ps = perSec >= 10 ? String.valueOf(Math.round(perSec))
-                : String.format(java.util.Locale.US, "%.1f", perSec).replace(".0", "").replace('.', ',');
-        String every = intervalMs >= 1000
-                ? String.format(java.util.Locale.US, "%.1f dtk", intervalMs / 1000.0).replace('.', ',')
-                : intervalMs + " ms";
-        return "Auto tap: " + ps + "x / dtk  (tiap " + every + ")";
+        return "Tiap " + intervalMs + " ms";
+    }
+
+    /** Pastikan jendela tetap utuh di dalam layar (tombol di tepi tidak terpotong). */
+    private void keepOnScreen(View v, WindowManager.LayoutParams lp) {
+        if (v == null || lp == null || wm == null || v.getWidth() == 0) return;
+        Point real = realSize();
+        int nx = Math.max(0, Math.min(lp.x, real.x - v.getWidth()));
+        int ny = Math.max(0, Math.min(lp.y, real.y - v.getHeight()));
+        if (nx != lp.x || ny != lp.y) {
+            lp.x = nx;
+            lp.y = ny;
+            try { wm.updateViewLayout(v, lp); } catch (Exception ignored) { }
+        }
     }
 
     private void savePanelPos() {
@@ -957,6 +976,7 @@ public class TapService extends AccessibilityService {
                         return true;
                     case MotionEvent.ACTION_UP:
                         if (moved) {
+                            keepOnScreen(indicator, lpI);
                             savePanelPos();
                         } else {
                             haptic(v);
@@ -991,6 +1011,7 @@ public class TapService extends AccessibilityService {
         Prefs.app(this).edit().putBoolean(Prefs.PANEL_MIN, false).apply();
         savePanelPos();
         try { wm.addView(panel, panelLp); } catch (Exception ignored) { }
+        panel.post(() -> keepOnScreen(panel, panelLp));
         java.util.Arrays.fill(shownLevel, -1);
         updatePanel();
     }

@@ -183,7 +183,8 @@ public class MainActivity extends Activity {
         // ---------------------------------------------------------- auto tap
         LinearLayout s1 = section(root, "Auto tap", "Ketuk titik A berulang");
         stepper(s1, "Jeda antar ketukan", Prefs.AUTO_INTERVAL, Prefs.D_AUTO_INTERVAL,
-                new int[] { 50, 100, 150, 200, 300, 500, 750, 1000, 1500, 2000, 3000, 5000, 10000 }, "ms");
+                new int[] { 50, 75, 100, 150, 200, 250, 300, 400, 500, 600, 700, 800, 900, 1000,
+                        1200, 1500, 2000, 2500, 3000, 4000, 5000, 7500, 10000 }, "ms");
         stepper(s1, "Lama jari menekan", Prefs.AUTO_PRESS, Prefs.D_AUTO_PRESS,
                 new int[] { 10, 15, 25, 40, 60, 100, 150, 250, 500, 1000 }, "ms");
         choice(s1, "Kalau ada beberapa titik A", Prefs.AUTO_MODE, 0,
@@ -373,10 +374,7 @@ public class MainActivity extends Activity {
     }
 
     private static String fmtVal(int v, String unit) {
-        if ("ms".equals(unit)) {
-            if (v >= 1000) return String.format(Locale.US, "%.1f dtk", v / 1000.0).replace('.', ',');
-            return v + " ms";
-        }
+        if ("ms".equals(unit)) return v + " ms";
         if ("kali".equals(unit) && v == 0) return "terus";
         return v + " " + unit;
     }
