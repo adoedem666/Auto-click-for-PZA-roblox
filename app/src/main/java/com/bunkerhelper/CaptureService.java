@@ -9,7 +9,6 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
 import android.graphics.Bitmap;
-import android.graphics.Matrix;
 import android.graphics.PixelFormat;
 import android.graphics.Point;
 import android.graphics.Rect;
@@ -63,6 +62,8 @@ public class CaptureService extends Service {
     private static final long STALE_MS = 2000;          // hasil lebih tua dari ini dianggap basi
     private static final long FORCE_OCR_MS = 1000;      // OCR ulang minimal tiap 1 detik walau area sama
     private static final int THUMB_TOL = 12;            // beda kecerahan per kotak kecil = "berubah"
+    private static final long DEATH_CHECK_MS = 1200;    // cek tulisan "mati" paling sering tiap 1,2 dtk
+    private static final long IDLE_SCAN_MS = 250;       // tidak ada yang berubah: periksa lebih jarang
 
     public static volatile CaptureService instance;
 
@@ -224,6 +225,24 @@ public class CaptureService extends Service {
     }
 
     /** Layar diputar: sesuaikan ukuran rekaman dan cek ulang orientasi gambar. */
+    private boolean vdPaused = false;
+
+    /** Hentikan / lanjutkan aliran gambar layar. Saat dijeda, sistem tidak menggambar apa pun untuk aplikasi ini. */
+    private synchronized void setCapturePaused(boolean p) {
+        if (p == vdPaused || vd == null || reader == null) return;
+        vdPaused = p;
+        try {
+            vd.setSurface(p ? null : reader.getSurface());
+        } catch (Exception ignored) { }
+        if (!p) {
+            // buang gambar lama dari sebelum dijeda
+            try {
+                Image old = reader.acquireLatestImage();
+                if (old != null) old.close();
+            } catch (Exception ignored) { }
+        }
+    }
+
     private synchronized void checkRotation() {
         int rot = display().getRotation();
         if (rot != lastRotation) {
@@ -238,47 +257,79 @@ public class CaptureService extends Service {
         ImageReader old = reader;
         reader = ImageReader.newInstance(capW, capH, PixelFormat.RGBA_8888, 2);
         vd.resize(capW, capH, dpi);
-        vd.setSurface(reader.getSurface());
+        vd.setSurface(vdPaused ? null : reader.getSurface());
         try { old.close(); } catch (Exception ignored) { }
         orientNextAt = 0;
         orientNoText = 0;
         resetJobs();
     }
 
-    private Bitmap grab() {
+    private Image acquire() {
         ImageReader r;
         synchronized (this) { r = reader; }
         if (r == null) return null;
-        Image img;
         try {
-            img = r.acquireLatestImage();
+            return r.acquireLatestImage();
         } catch (Exception e) {
             return null;
         }
-        if (img == null) return null;
-        try {
-            int w = img.getWidth();
-            int h = img.getHeight();
+    }
+
+    /** Satu gambar layar (langsung dari buffer rekaman, tanpa disalin seluruhnya). */
+    private static final class Frame {
+        final int w, h, rowStride, pixStride;
+        final ByteBuffer buf;
+
+        Frame(Image img) {
+            w = img.getWidth();
+            h = img.getHeight();
             Image.Plane pl = img.getPlanes()[0];
-            ByteBuffer buf = pl.getBuffer();
-            int padW = pl.getRowStride() / pl.getPixelStride();
-            Bitmap bmp = Bitmap.createBitmap(padW, h, Bitmap.Config.ARGB_8888);
-            bmp.copyPixelsFromBuffer(buf);
-            if (padW != w) {
-                Bitmap c = Bitmap.createBitmap(bmp, 0, 0, w, h);
-                bmp.recycle();
-                return c;
-            }
-            return bmp;
-        } finally {
-            img.close();
+            buf = pl.getBuffer();
+            rowStride = pl.getRowStride();
+            pixStride = pl.getPixelStride();
         }
     }
 
-    private static Bitmap rotate180(Bitmap src) {
-        Matrix m = new Matrix();
-        m.postRotate(180);
-        return Bitmap.createBitmap(src, 0, 0, src.getWidth(), src.getHeight(), m, false);
+    /** Seluruh layar sebagai Bitmap (arah asli rekaman). Hanya untuk cek arah gambar dan cek "mati". */
+    private static Bitmap fullBitmap(Frame fr) {
+        int padW = fr.rowStride / fr.pixStride;
+        Bitmap bmp = Bitmap.createBitmap(padW, fr.h, Bitmap.Config.ARGB_8888);
+        ByteBuffer d = fr.buf.duplicate();
+        d.rewind();
+        bmp.copyPixelsFromBuffer(d);
+        if (padW != fr.w) {
+            Bitmap c = Bitmap.createBitmap(bmp, 0, 0, fr.w, fr.h);
+            bmp.recycle();
+            return c;
+        }
+        return bmp;
+    }
+
+    private int[] pxBuf = new int[0];
+    private byte[] rowBuf = new byte[0];
+
+    /**
+     * Salin hanya area c (koordinat gambar tegak) ke pxBuf sebagai ARGB, sudah diputar 180 bila perlu.
+     * Jauh lebih ringan daripada menyalin seluruh layar setiap kali.
+     */
+    private void readCrop(Frame fr, Rect c, boolean flip) {
+        int cw = c.width(), ch = c.height(), ps = fr.pixStride;
+        if (pxBuf.length < cw * ch) pxBuf = new int[cw * ch];
+        if (rowBuf.length < cw * ps) rowBuf = new byte[cw * ps];
+        ByteBuffer d = fr.buf.duplicate();
+        int rx0 = flip ? fr.w - c.right : c.left;
+        for (int y = 0; y < ch; y++) {
+            int ly = c.top + y;
+            int ry = flip ? fr.h - 1 - ly : ly;
+            d.position(ry * fr.rowStride + rx0 * ps);
+            d.get(rowBuf, 0, cw * ps);
+            int out = y * cw;
+            for (int k = 0; k < cw; k++) {
+                int o = k * ps;
+                int argb = 0xFF000000 | ((rowBuf[o] & 0xFF) << 16) | ((rowBuf[o + 1] & 0xFF) << 8) | (rowBuf[o + 2] & 0xFF);
+                pxBuf[out + (flip ? cw - 1 - k : k)] = argb;
+            }
+        }
     }
 
     // ------------------------------------------------------------------ orientasi otomatis
@@ -344,13 +395,8 @@ public class CaptureService extends Service {
         return r;
     }
 
-    private int[] pxBuf = new int[0];
-
-    /** Baca piksel area sekali, lalu hitung persen hijau dan gambar mini (rata-rata kecerahan per kotak). */
-    private float scanPixels(Bitmap bmp, Rect c, byte[] thumbOut, int gw, int gh) {
-        int w = c.width(), h = c.height();
-        if (pxBuf.length < w * h) pxBuf = new int[w * h];
-        bmp.getPixels(pxBuf, 0, w, c.left, c.top, w, h);
+    /** Dari pxBuf (hasil readCrop): persen hijau + gambar mini (rata-rata kecerahan per kotak). */
+    private float scanPixels(int w, int h, byte[] thumbOut, int gw, int gh) {
         long[] sum = new long[gw * gh];
         int[] cnt = new int[gw * gh];
         int total = 0, green = 0;
@@ -484,6 +530,7 @@ public class CaptureService extends Service {
         // lain-lain
         long lastDebug = 0, lastDeathCheck = -1000000;
         boolean wasPaused = false;
+        boolean didWork = true;
 
         while (alive) {
             long loopStart = State.now();
@@ -518,7 +565,8 @@ public class CaptureService extends Service {
                     if (r2) State.setStatus(State.F_R2, "jeda (game tidak aktif)");
                     wasPaused = true;
                     r2StartAt = State.now();
-                    sleepRest(loopStart, Math.max(scanMs, 150));
+                    setCapturePaused(true);
+                    sleepRest(loopStart, Math.max(scanMs, 200));
                     continue;
                 }
                 if (wasPaused) {
@@ -526,44 +574,52 @@ public class CaptureService extends Service {
                     r2StartAt = State.now();
                 }
                 if (!needA && !needB && !deathNeed) {
-                    State.info = "Tidak ada yang perlu dibaca";
-                    sleepRest(loopStart, 200);
+                    State.info = "Tidak ada yang perlu dibaca (rekam layar dijeda)";
+                    setCapturePaused(true);
+                    sleepRest(loopStart, 250);
                     continue;
                 }
+                setCapturePaused(false);
 
                 // ---- 1) ambil gambar layar (null = layar tidak berubah sejak gambar terakhir)
+                //      Hanya area yang dibaca yang disalin dari layar, bukan seluruh layar.
                 long ocrMs = -1;
-                Bitmap raw = grab();
+                Image img = acquire();
                 long now0 = State.now();
-                if (raw == null) {
+                if (img == null) {
                     // layar diam: pakai hasil terakhir
                     synchronized (this) {
                         if (needA && jobs[0].has) evaluate(0, share, r1Raw, r2Raw, now0);
                         if (needB && jobs[1].has) evaluate(1, share, r1Raw, r2Raw, now0);
                     }
                 } else {
-                    Bitmap up = raw;
-                    if (decideFlip(raw, sp.getInt(Prefs.ORIENT, 0), now0)) {
-                        up = rotate180(raw);
-                        raw.recycle();
-                    }
                     try {
+                        Frame fr = new Frame(img);
+                        int mode = sp.getInt(Prefs.ORIENT, 0);
+                        if (mode == 1) flip = false;
+                        else if (mode == 2) flip = true;
+                        else if (now0 >= orientNextAt) {
+                            Bitmap rawFull = fullBitmap(fr);
+                            try { decideFlip(rawFull, mode, now0); } finally { rawFull.recycle(); }
+                        }
                         StringBuilder shown = new StringBuilder();
                         String fullText = null;
                         for (int j = 0; j < 2; j++) {
                             if ((j == 0 && !needA) || (j == 1 && !needB)) continue;
                             Job job = jobs[j];
-                            Rect region = regionInCapture(sp, j, up.getWidth(), up.getHeight());
-                            Rect crop = region != null ? region : new Rect(0, 0, up.getWidth(), up.getHeight());
+                            Rect region = regionInCapture(sp, j, fr.w, fr.h);
+                            Rect crop = region != null ? region : new Rect(0, 0, fr.w, fr.h);
                             float sx = (float) realW / capW, sy = (float) realH / capH;
                             job.center = new Point(Math.round(crop.exactCenterX() * sx), Math.round(crop.exactCenterY() * sy));
                             job.useGate = gateOn && region != null;
 
                             // 2) piksel area: persen hijau + gambar mini
-                            int gw = Math.max(1, Math.min(32, crop.width() / 8));
-                            int gh = Math.max(1, Math.min(32, crop.height() / 8));
+                            int cw = crop.width(), ch = crop.height();
+                            readCrop(fr, crop, flip);
+                            int gw = Math.max(1, Math.min(32, cw / 8));
+                            int gh = Math.max(1, Math.min(32, ch / 8));
                             byte[] thumb = new byte[gw * gh];
-                            float green = scanPixels(up, crop, thumb, gw, gh);
+                            float green = scanPixels(cw, ch, thumb, gw, gh);
                             job.green = job.useGate && green >= GREEN_MIN;
                             if (j == 0) State.info = job.useGate ? "hijau " + Math.round(green * 100) + "%" : "tanpa cek warna";
 
@@ -588,19 +644,15 @@ public class CaptureService extends Service {
                             }
 
                             // 3) OCR hanya di area (diperbesar kalau kecil supaya lebih terbaca)
-                            Bitmap cropBmp = Bitmap.createBitmap(up, crop.left, crop.top, crop.width(), crop.height());
-                            float f = Math.max(1f, Math.min(3f, 900f / Math.max(crop.width(), crop.height())));
+                            Bitmap cropBmp = Bitmap.createBitmap(pxBuf, 0, cw, cw, ch, Bitmap.Config.ARGB_8888);
+                            float f = Math.max(1f, Math.min(3f, 900f / Math.max(cw, ch)));
                             Bitmap ocrBmp = cropBmp;
                             if (f > 1.05f) {
-                                ocrBmp = Bitmap.createScaledBitmap(cropBmp,
-                                        Math.round(crop.width() * f), Math.round(crop.height() * f), true);
-                                if (cropBmp != up && cropBmp != ocrBmp) cropBmp.recycle();
+                                ocrBmp = Bitmap.createScaledBitmap(cropBmp, Math.round(cw * f), Math.round(ch * f), true);
+                                if (ocrBmp != cropBmp) cropBmp.recycle();
                             } else {
                                 f = 1f;
                             }
-                            // Android bisa mengembalikan objek gambar yang SAMA dengan gambar layar.
-                            // Jangan sampai gambar layar ikut dibuang di sini.
-                            boolean sameAsScreen = (ocrBmp == up);
                             long t0 = State.now();
                             Text res;
                             try {
@@ -608,8 +660,8 @@ public class CaptureService extends Service {
                             } finally {
                                 if (now0 - lastDebug > 1000) {
                                     lastDebug = now0;
-                                    State.debugBitmap = sameAsScreen ? ocrBmp.copy(Bitmap.Config.ARGB_8888, false) : ocrBmp;
-                                } else if (!sameAsScreen) {
+                                    State.debugBitmap = ocrBmp; // untuk "Yang dilihat aplikasi"
+                                } else {
                                     ocrBmp.recycle();
                                 }
                             }
@@ -653,32 +705,35 @@ public class CaptureService extends Service {
                         }
                         if (shown.length() > 0) State.lastText = shown.toString();
 
-                        // 4) cek tulisan "mati" di seluruh layar (untuk jeda auto tap & tahan)
+                        // 4) cek tulisan "mati" di seluruh layar (untuk jeda auto tap & tahan), paling sering tiap 1,2 dtk
                         String[] td = Matcher.parse(sp.getString(Prefs.DEATH_TEXT, Prefs.D_DEATH_TEXT));
-                        if (deathNeed && td.length > 0 && now0 - lastDeathCheck >= 700) {
+                        if (deathNeed && td.length > 0 && now0 - lastDeathCheck >= DEATH_CHECK_MS) {
                             lastDeathCheck = now0;
                             String full = fullText;
                             if (full == null) {
                                 // dibaca dengan ukuran setengah: tulisan layar mati besar, jadi tetap terbaca
                                 StringBuilder sb = new StringBuilder();
-                                Bitmap small = Bitmap.createScaledBitmap(up,
-                                        Math.max(2, up.getWidth() / 2), Math.max(2, up.getHeight() / 2), true);
+                                Bitmap rawFull = fullBitmap(fr);
+                                Bitmap small = Bitmap.createScaledBitmap(rawFull,
+                                        Math.max(2, fr.w / 2), Math.max(2, fr.h / 2), true);
+                                if (small != rawFull) rawFull.recycle();
                                 try {
-                                    Text dres = ocr(small, 0);
+                                    Text dres = ocr(small, flip ? 180 : 0);
                                     for (Text.TextBlock b : dres.getTextBlocks()) sb.append(b.getText()).append('\n');
                                 } finally {
-                                    if (small != up) small.recycle();
+                                    small.recycle();
                                 }
                                 full = sb.toString();
                             }
                             if (Matcher.match(Matcher.norm(full), td)) State.deathSeenAt = State.now();
                         }
                     } finally {
-                        up.recycle();
+                        img.close();
                     }
                     State.info = State.info + " | gambar " + (flip ? "terbalik 180" : "normal")
                             + (ocrMs >= 0 ? " | OCR " + ocrMs + " ms" : "");
                 }
+                didWork = ocrMs >= 0;
 
                 long now = State.now();
                 TapService ts = TapService.instance;
@@ -736,6 +791,7 @@ public class CaptureService extends Service {
                                 if (i < pts.size() - 1) Thread.sleep(150);
                             }
                             if (ok) State.inc(State.F_R1);
+                            didWork = true;
                             if (!pts.isEmpty()) blindUntil = State.now() + blind;
                             if (!announced) {
                                 announced = true;
@@ -798,6 +854,7 @@ public class CaptureService extends Service {
                                 if (i < qs.size() - 1) Thread.sleep(150);
                             }
                             if (ok) State.inc(State.F_R2);
+                            didWork = true;
                             if (!qs.isEmpty()) blindUntil = State.now() + Math.max(0, sp.getInt(Prefs.BLIND_MS, Prefs.D_BLIND_MS));
                             r2Taps++;
                             r2LastTap = State.now();
@@ -823,7 +880,8 @@ public class CaptureService extends Service {
             }
 
             try {
-                sleepRest(loopStart, scanMs);
+                // tidak ada yang berubah: periksa sedikit lebih jarang (hemat baterai)
+                sleepRest(loopStart, didWork ? scanMs : Math.max(scanMs, IDLE_SCAN_MS));
             } catch (InterruptedException e) {
                 break;
             }

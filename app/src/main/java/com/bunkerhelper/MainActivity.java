@@ -337,13 +337,7 @@ public class MainActivity extends Activity {
         View.OnClickListener step = v -> {
             haptic(v);
             int dir = (Integer) v.getTag();
-            int cur = sp.getInt(key, def);
-            int idx = 0;
-            for (int i = 0; i < steps.length; i++) if (steps[i] <= cur) idx = i;
-            if (dir > 0 && steps[idx] < cur) idx--;
-            if (cur < steps[0]) idx = dir > 0 ? -1 : 0;
-            idx = Math.max(0, Math.min(steps.length - 1, idx + dir));
-            sp.edit().putInt(key, steps[idx]).apply();
+            sp.edit().putInt(key, Prefs.stepValue(steps, sp.getInt(key, def), dir)).apply();
             load.load();
         };
         TextView minus = chip("−", BTN, step);
@@ -597,7 +591,7 @@ public class MainActivity extends Activity {
             int lv = State.level(f);
             stDot[f].setTextColor(lv == 1 ? GREEN_T : (lv == 2 ? ORANGE_T : MUTED));
             String s = State.getStatus(f);
-            stLine[f].setText(!State.isOn(f) ? "mati" : (s.isEmpty() ? "nyala" : s));
+            setIf(stLine[f], !State.isOn(f) ? "mati" : (s.isEmpty() ? "nyala" : s));
             stLine[f].setTextColor(lv == 0 ? MUTED : SEC);
         }
         captureLine.setText(State.capturing ? "Rekam layar aktif" : "Rekam layar belum aktif (diminta saat aturan dinyalakan)");
@@ -628,7 +622,7 @@ public class MainActivity extends Activity {
         setupChevron.setText(setupOpen ? "▴" : "▾");
 
         String fg = State.fgPkg;
-        gameNow.setText("Aplikasi di depan terakhir: " + (fg.isEmpty() ? "(belum diketahui)" : fg)
+        setIf(gameNow, "Aplikasi di depan terakhir: " + (fg.isEmpty() ? "(belum diketahui)" : fg)
                 + "\nRoblox biasanya: " + Prefs.D_GAME_PKGS);
 
         if (State.logVersion != shownLogVersion) {
@@ -637,10 +631,10 @@ public class MainActivity extends Activity {
             logText.setText(t.isEmpty() ? "(belum ada kejadian)" : t);
         }
 
-        errText.setText(errorReport());
-        infoText.setText(State.info == null || State.info.isEmpty() ? "-" : State.info);
+        setIf(errText, errorReport());
+        setIf(infoText, State.info == null || State.info.isEmpty() ? "-" : State.info);
         String t = State.lastText;
-        liveText.setText("Teks terbaca:\n" + (t == null || t.isEmpty() ? "(belum ada teks)" : t));
+        setIf(liveText, "Teks terbaca:\n" + (t == null || t.isEmpty() ? "(belum ada teks)" : t));
         android.graphics.Bitmap b = State.debugBitmap;
         if (b != null && b != shownBitmap && !b.isRecycled()) {
             shownBitmap = b;
@@ -648,8 +642,13 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** Ubah teks hanya kalau berbeda (menghindari gambar ulang yang tidak perlu). */
+    private static void setIf(TextView t, String s) {
+        if (!s.contentEquals(t.getText())) t.setText(s);
+    }
+
     private void setStep(TextView t, boolean ok, String yes, String no) {
-        t.setText((ok ? "✓  " : "✗  ") + (ok ? yes : no));
+        setIf(t, (ok ? "✓  " : "✗  ") + (ok ? yes : no));
         t.setTextColor(ok ? GREEN_T : RED_T);
     }
 

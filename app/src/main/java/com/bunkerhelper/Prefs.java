@@ -174,6 +174,19 @@ public final class Prefs {
         return out;
     }
 
+    /**
+     * Nilai berikutnya untuk tombol - / +: langkah terdekat di atas (dir > 0) atau di bawah (dir < 0)
+     * nilai sekarang. Juga benar kalau nilai sekarang ada di antara dua langkah.
+     */
+    public static int stepValue(int[] steps, int cur, int dir) {
+        if (dir > 0) {
+            for (int s : steps) if (s > cur) return s;
+            return cur;
+        }
+        for (int i = steps.length - 1; i >= 0; i--) if (steps[i] < cur) return steps[i];
+        return cur;
+    }
+
     // ------------------------------------------------------------------ auto tap
     public static final String AUTO_INTERVAL = "auto_interval";
     public static final String AUTO_PRESS = "auto_press";

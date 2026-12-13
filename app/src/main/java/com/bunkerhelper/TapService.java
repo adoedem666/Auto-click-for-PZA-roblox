@@ -386,7 +386,8 @@ public class TapService extends AccessibilityService {
                 // ---- auto tap
                 if (!State.isOn(State.F_AUTO)) {
                     wasAuto = false;
-                    Thread.sleep(50);
+                    // tidak ada auto tap: cukup periksa 5x per detik (tahan tetap diperbarui)
+                    Thread.sleep(State.isOn(State.F_HOLD) ? 100 : 200);
                     continue;
                 }
                 long now = State.now();
@@ -575,6 +576,11 @@ public class TapService extends AccessibilityService {
         return lp;
     }
 
+    /** Ubah teks hanya kalau berbeda. */
+    private static void setIf(TextView t, String s) {
+        if (!s.contentEquals(t.getText())) t.setText(s);
+    }
+
     private static void haptic(View v) {
         try { v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY); } catch (Exception ignored) { }
     }
@@ -602,7 +608,10 @@ public class TapService extends AccessibilityService {
     private final TextView[] cardStatus = new TextView[4];
     private final TextView[] cardCount = new TextView[4];
     private final TextView[] cardPill = new TextView[4];
+    private final int[] shownLevel = { -1, -1, -1, -1 };
     private int shownLogVersion = -1;
+    private String lastSpeedText = null;
+    private int indicatorSig = -1;
 
     private final Runnable refresher = new Runnable() {
         @Override public void run() {
@@ -641,6 +650,9 @@ public class TapService extends AccessibilityService {
     }
 
     private void buildPanel() {
+        java.util.Arrays.fill(shownLevel, -1);
+        indicatorSig = -1;
+        lastSpeedText = null;
         panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setPadding(dp(10), dp(6), dp(10), dp(10));
@@ -725,10 +737,11 @@ public class TapService extends AccessibilityService {
 
         // kecepatan auto tap
         LinearLayout ivRow = row();
+        // - = lebih lambat, + = lebih cepat
         TextView minus = chip("−", 14, BTN, Color.WHITE);
-        minus.setOnClickListener(v -> { haptic(v); stepInterval(-1); });
+        minus.setOnClickListener(v -> { haptic(v); stepSpeed(-1); });
         TextView plus = chip("+", 14, BTN, Color.WHITE);
-        plus.setOnClickListener(v -> { haptic(v); stepInterval(1); });
+        plus.setOnClickListener(v -> { haptic(v); stepSpeed(1); });
         ivText = text(12, Color.WHITE, false);
         ivText.setGravity(Gravity.CENTER);
         ivRow.addView(minus);
@@ -761,15 +774,25 @@ public class TapService extends AccessibilityService {
         updatePanel();
     }
 
-    private void stepInterval(int dir) {
+    /** dir > 0 = lebih cepat (jeda lebih pendek), dir < 0 = lebih lambat. */
+    private void stepSpeed(int dir) {
         SharedPreferences sp = Prefs.get(this);
         int cur = sp.getInt(Prefs.AUTO_INTERVAL, Prefs.D_AUTO_INTERVAL);
-        int idx = 0;
-        for (int i = 0; i < AUTO_STEPS.length; i++) if (AUTO_STEPS[i] <= cur) idx = i;
-        if (dir > 0 && AUTO_STEPS[idx] < cur) idx--; // nilai di antara dua langkah
-        idx = Math.max(0, Math.min(AUTO_STEPS.length - 1, idx + dir));
-        sp.edit().putInt(Prefs.AUTO_INTERVAL, AUTO_STEPS[idx]).apply();
+        int next = Prefs.stepValue(AUTO_STEPS, cur, -dir);
+        if (next == cur) toast(dir > 0 ? "Sudah paling cepat." : "Sudah paling lambat.");
+        sp.edit().putInt(Prefs.AUTO_INTERVAL, next).apply();
+        lastSpeedText = null;
         updatePanel();
+    }
+
+    private static String speedText(int intervalMs) {
+        double perSec = 1000.0 / Math.max(1, intervalMs);
+        String ps = perSec >= 10 ? String.valueOf(Math.round(perSec))
+                : String.format(java.util.Locale.US, "%.1f", perSec).replace(".0", "").replace('.', ',');
+        String every = intervalMs >= 1000
+                ? String.format(java.util.Locale.US, "%.1f dtk", intervalMs / 1000.0).replace('.', ',')
+                : intervalMs + " ms";
+        return "Auto tap: " + ps + "x / dtk  (tiap " + every + ")";
     }
 
     private void savePanelPos() {
@@ -806,33 +829,45 @@ public class TapService extends AccessibilityService {
 
     private void updatePanel() {
         if (panel == null) return;
-        if (indicator != null) indicator.invalidate();
+        // hanya gambar ulang yang berubah (hemat baterai)
+        int sig = 0;
+        for (int f = 0; f < 4; f++) sig = sig * 3 + State.level(f);
+        if (indicator != null && sig != indicatorSig) {
+            indicatorSig = sig;
+            indicator.invalidate();
+        }
         if (quick != null) updateQuick();
-        if (toolbar != null) updateToolbar();
         if (minimized || panelHiddenForEdit) return;
 
-        titleView.setText("☰  Bunker Helper · " + Prefs.current(this));
+        setIf(titleView, "☰  Bunker Helper · " + Prefs.current(this));
         for (int f = 0; f < 4; f++) {
             int lv = State.level(f);
             boolean on = State.isOn(f);
-            cards[f].setBackground(rounded(cardBg(lv), 10));
-            cardPill[f].setText(on ? "ON" : "OFF");
-            cardPill[f].setTextColor(on ? Color.WHITE : TXT_SEC);
-            cardPill[f].setBackground(on ? rounded(0x33FFFFFF, 9) : outline(0xFF6A6A6A, 9));
-            cardCount[f].setText(on && f != State.F_HOLD ? State.getCount(f) + "x" : "");
-            cardStatus[f].setText(statusLine(f));
-            cardStatus[f].setTextColor(on ? 0xFFF0F0F0 : 0xFF9A9A9A);
+            if (lv != shownLevel[f]) {
+                shownLevel[f] = lv;
+                cards[f].setBackground(rounded(cardBg(lv), 10));
+                cardPill[f].setText(on ? "ON" : "OFF");
+                cardPill[f].setTextColor(on ? Color.WHITE : TXT_SEC);
+                cardPill[f].setBackground(on ? rounded(0x33FFFFFF, 9) : outline(0xFF6A6A6A, 9));
+                cardStatus[f].setTextColor(on ? 0xFFF0F0F0 : 0xFF9A9A9A);
+            }
+            setIf(cardCount[f], on && f != State.F_HOLD ? State.getCount(f) + "x" : "");
+            setIf(cardStatus[f], statusLine(f));
         }
 
         if (detailOpen) {
             SharedPreferences sp = Prefs.get(this);
-            ivText.setText("Auto tap tiap " + sp.getInt(Prefs.AUTO_INTERVAL, Prefs.D_AUTO_INTERVAL) + " ms");
+            String spd = speedText(sp.getInt(Prefs.AUTO_INTERVAL, Prefs.D_AUTO_INTERVAL));
+            if (!spd.equals(lastSpeedText)) {
+                lastSpeedText = spd;
+                ivText.setText(spd);
+            }
             if (State.logVersion != shownLogVersion) {
                 shownLogVersion = State.logVersion;
                 String t = State.logTail(6);
                 logView.setText(t.isEmpty() ? "-" : t);
             }
-            infoView.setText((State.capturing ? "Rekam layar aktif. " + State.info : "Rekam layar belum aktif.")
+            setIf(infoView, (State.capturing ? "Rekam layar aktif. " + State.info : "Rekam layar belum aktif.")
                     + "\nAplikasi di depan: " + (State.fgPkg.isEmpty() ? "?" : State.fgPkg)
                     + (State.gameOk ? "" : " (jeda)") + "  |  ketukan terpotong: " + State.cutCount);
         }
@@ -956,6 +991,7 @@ public class TapService extends AccessibilityService {
         Prefs.app(this).edit().putBoolean(Prefs.PANEL_MIN, false).apply();
         savePanelPos();
         try { wm.addView(panel, panelLp); } catch (Exception ignored) { }
+        java.util.Arrays.fill(shownLevel, -1);
         updatePanel();
     }
 
@@ -994,6 +1030,7 @@ public class TapService extends AccessibilityService {
             quick.addView(c, wrap(i == 0 ? 0 : 5));
             quickChips[f] = c;
         }
+        java.util.Arrays.fill(quickLevel, -1);
         TextView open = chip("Panel", 12, BTN, Color.WHITE);
         open.setOnClickListener(v -> { haptic(v); restorePanel(); });
         quick.addView(open, wrap(8));
@@ -1012,10 +1049,14 @@ public class TapService extends AccessibilityService {
         bumpQuick();
     }
 
+    private final int[] quickLevel = { -1, -1, -1, -1 };
+
     private void updateQuick() {
         if (quick == null) return;
         for (int f = 0; f < 4; f++) {
             int lv = State.level(f);
+            if (lv == quickLevel[f]) continue;
+            quickLevel[f] = lv;
             quickChips[f].setBackground(rounded(cardBg(lv), 8));
             quickChips[f].setText((State.isOn(f) ? "● " : "○ ") + State.SHORT[f]);
             quickChips[f].setTextColor(lv == 0 ? 0xFFBDBDBD : Color.WHITE);
