@@ -18,59 +18,54 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
+import android.text.Editable;
 import android.text.InputType;
+import android.text.TextUtils;
+import android.text.TextWatcher;
+import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.Button;
-import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.RadioButton;
-import android.widget.RadioGroup;
 import android.widget.ScrollView;
+import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
- * Layar aplikasi: persiapan sekali saja, profil, dan pengaturan semua fitur.
- * Sehari-hari cukup pakai tombol cepat di panel notifikasi dan panel melayang di dalam game.
+ * Layar aplikasi: status, persiapan, profil, dan pengaturan semua fitur.
+ * Semua perubahan langsung tersimpan ke profil yang sedang dipakai.
  */
 public class MainActivity extends Activity {
 
-    private static final String OK = "✓  ";
-    private static final String NO = "✗  ";
+    // warna (tema gelap, sama dengan panel)
+    private static final int BG = 0xFF121212, CARD = 0xFF1E1E1E, STROKE = 0xFF2E2E2E, BTN = 0xFF2C2C2C;
+    private static final int TXT = 0xFFFFFFFF, SEC = 0xFFB3B3B3, MUTED = 0xFF8A8A8A;
+    private static final int GREEN = 0xFF2E7D32, GREEN_T = 0xFF81C784, RED_T = 0xFFEF9A9A, ORANGE_T = 0xFFFFB74D;
+    private static final int SEL = 0xFF1565C0;
 
     private SharedPreferences sp;
-    private LinearLayout root, advanced;
-    private TextView crashWarn, profileText, chkA11y, chkNotif, chkCapture, chkPts, liveStatus;
-    private TextView logText, infoText, liveText, errText, gameNow;
-    private Button a11yBtn, restrictedBtn, notifBtn, tileBtn, advBtn;
-    private ImageView debugImage;
-    private android.graphics.Bitmap shownBitmap;
-    private boolean advOpen = false;
-    private int shownLogVersion = -1;
     private final Handler h = new Handler(Looper.getMainLooper());
 
-    // auto tap
-    private EditText autoInterval, autoPress, autoLimit;
-    private RadioButton autoAlt, autoTogether;
-    // aturan 1
-    private EditText r1Text, r1Cooldown, r1Press;
-    private CheckBox r1Once, r1Confirm;
-    private RadioButton r1TapText, r1TapPts;
-    // aturan 2
-    private EditText r2Text, r2Absent, r2Cooldown, r2Max, r2Press;
-    private CheckBox r2Safety;
-    // area & OCR
-    private CheckBox regOn, regShare, gateOn;
-    private EditText scanMs;
-    private RadioButton orAuto, orNormal, orFlip;
-    // game & mati
-    private CheckBox gameOnly, deathOn;
-    private EditText gamePkgs, deathText, deathResume;
+    /** Kolom yang perlu diisi ulang saat profil berganti. */
+    private interface Bound { void load(); }
+    private final List<Bound> bounds = new ArrayList<>();
+
+    private TextView crashWarn, profileName, setupTitle, setupChevron, logText, infoText, liveText, errText, gameNow;
+    private LinearLayout setupBody, offsetBox;
+    private final TextView[] stDot = new TextView[4], stLine = new TextView[4];
+    private TextView stepA11y, stepNotif, stepPts, captureLine;
+    private TextView a11yBtn, restrictedBtn, notifBtn;
+    private ImageView debugImage;
+    private android.graphics.Bitmap shownBitmap;
+    private boolean setupOpen = false, setupForced = false;
+    private int shownLogVersion = -1;
 
     private final Runnable refresher = new Runnable() {
         @Override public void run() {
@@ -83,302 +78,409 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         CrashLog.install(this);
+        sp = Prefs.get(this);
+        getWindow().setStatusBarColor(BG);
+        getWindow().setNavigationBarColor(BG);
 
         ScrollView scroll = new ScrollView(this);
-        root = new LinearLayout(this);
+        scroll.setBackgroundColor(BG);
+        LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        int pad = dp(16);
-        root.setPadding(pad, pad, pad, pad * 2);
+        root.setPadding(dp(16), dp(18), dp(16), dp(40));
         scroll.addView(root);
         setContentView(scroll);
 
-        crashWarn = small("");
-        crashWarn.setTextColor(0xFFD32F2F);
-        crashWarn.setTypeface(Typeface.DEFAULT_BOLD);
+        // ---------------------------------------------------------- judul + profil
+        LinearLayout top = row(root);
+        TextView title = text(top, "Bunker Helper", 22, TXT, true);
+        title.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        text(top, "v" + versionName(), 12, MUTED, false);
 
-        // ---------------------------------------------------------- profil
-        header("Profil");
-        profileText = status();
-        profileText.setTextColor(Color.BLACK);
-        LinearLayout pr = row();
-        pr.addView(button("Ganti", v -> pickProfile()), weight());
-        pr.addView(button("Baru...", v -> newProfile()), weight());
-        pr.addView(button("Hapus", v -> deleteProfile()), weight());
-        small("Setiap profil menyimpan semua pengaturan di bawah, titik A/H/T/Q, dan area baca.");
+        crashWarn = text(root, "", 13, RED_T, true);
+        crashWarn.setPadding(0, dp(8), 0, 0);
+        crashWarn.setVisibility(View.GONE);
+
+        LinearLayout prof = card(root, 10);
+        LinearLayout pr = row(prof);
+        LinearLayout pcol = new LinearLayout(this);
+        pcol.setOrientation(LinearLayout.VERTICAL);
+        pr.addView(pcol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        text(pcol, "Profil", 12, MUTED, false);
+        profileName = text(pcol, "", 16, TXT, true);
+        pr.addView(chip("Ganti", BTN, v -> pickProfile()), wrapLp(0));
+        pr.addView(chip("Baru", BTN, v -> newProfile()), wrapLp(6));
+        pr.addView(chip("Hapus", BTN, v -> deleteProfile()), wrapLp(6));
+
+        // ---------------------------------------------------------- status langsung
+        LinearLayout stCard = card(root, 10);
+        text(stCard, "Status", 12, MUTED, false);
+        for (int r = 0; r < 2; r++) {
+            LinearLayout line = row(stCard);
+            for (int c = 0; c < 2; c++) {
+                int f = r * 2 + c;
+                LinearLayout cell = new LinearLayout(this);
+                cell.setOrientation(LinearLayout.VERTICAL);
+                cell.setPadding(0, dp(6), dp(6), dp(2));
+                LinearLayout nameRow = row(cell);
+                stDot[f] = text(nameRow, "●", 12, MUTED, false);
+                TextView n = text(nameRow, State.NAMES[f], 14, TXT, true);
+                n.setPadding(dp(6), 0, 0, 0);
+                stLine[f] = text(cell, "", 12, SEC, false);
+                stLine[f].setSingleLine(true);
+                stLine[f].setEllipsize(TextUtils.TruncateAt.END);
+                line.addView(cell, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            }
+        }
+        captureLine = text(stCard, "", 12, MUTED, false);
+        captureLine.setPadding(0, dp(6), 0, 0);
+
+        TextView show = chip("Tampilkan panel di atas game", GREEN, v -> openPanel());
+        show.setTextSize(16);
+        show.setPadding(dp(12), dp(14), dp(12), dp(14));
+        root.addView(show, fillLp(12));
+        TextView stop = chip("Hentikan semua", BTN, v -> stopAll());
+        root.addView(stop, fillLp(8));
+        text(root, "Di dalam game: ketuk kartu di panel untuk nyala / mati. Tombol — mengecilkan panel menjadi bar "
+                + "titik-titik; ketuk bar untuk menu cepat, tahan dan geser untuk memindahkan.", 12, MUTED, false)
+                .setPadding(dp(2), dp(8), dp(2), 0);
 
         // ---------------------------------------------------------- persiapan
-        header("Persiapan (sekali saja)");
-        chkA11y = status();
-        LinearLayout r = row();
-        a11yBtn = button("Buka Aksesibilitas", v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
-        restrictedBtn = button("Izinkan setelan terbatas", v -> startActivity(
+        LinearLayout setup = card(root, 14);
+        LinearLayout sh = row(setup);
+        setupTitle = text(sh, "Persiapan", 16, TXT, true);
+        setupTitle.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        setupChevron = text(sh, "▾", 16, SEC, false);
+        sh.setOnClickListener(v -> { setupForced = true; setupOpen = !setupOpen; refreshStatus(); });
+        setupBody = new LinearLayout(this);
+        setupBody.setOrientation(LinearLayout.VERTICAL);
+        setup.addView(setupBody);
+
+        stepA11y = step(setupBody, "1");
+        LinearLayout ar = row(setupBody);
+        a11yBtn = chip("Buka Aksesibilitas", BTN, v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
+        restrictedBtn = chip("Izinkan setelan terbatas", BTN, v -> startActivity(
                 new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()))));
-        r.addView(a11yBtn, weight());
-        r.addView(restrictedBtn, weight());
-        small("Kalau layanan tidak bisa dinyalakan (abu-abu / \"setelan terbatas\"): tekan \"Izinkan setelan terbatas\", "
-                + "lalu titik tiga di kanan atas, pilih \"Izinkan setelan terbatas\", lalu coba lagi.");
-        chkNotif = status();
-        notifBtn = button("Izinkan notifikasi", v -> {
+        ar.addView(a11yBtn, weightLp(0));
+        ar.addView(restrictedBtn, weightLp(6));
+        hint(setupBody, "Tidak bisa dinyalakan (abu-abu / \"setelan terbatas\")? Tekan \"Izinkan setelan terbatas\", "
+                + "titik tiga di kanan atas, pilih \"Izinkan setelan terbatas\", lalu coba lagi.");
+        stepNotif = step(setupBody, "2");
+        notifBtn = chip("Izinkan notifikasi", BTN, v -> {
             if (Build.VERSION.SDK_INT >= 33) requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, 7);
         });
-        root.addView(notifBtn, fill());
-        chkPts = status();
-        TextView tileInfo = small("Tombol cepat: tarik layar dari atas di dalam game, ketuk \"Bunker Helper\", lalu panel muncul. "
-                + "Tidak perlu keluar dari game.");
-        tileInfo.setPadding(0, dp(10), 0, 0);
-        tileBtn = button("Tambah tombol cepat ke panel notifikasi", v -> addTile());
-        root.addView(tileBtn, fill());
-        if (Build.VERSION.SDK_INT < 33) {
-            tileBtn.setVisibility(View.GONE);
-            small("Di HP ini, tambahkan manual: tarik panel notifikasi, tekan ikon pensil / edit, lalu seret \"Bunker Helper\" ke atas.");
+        setupBody.addView(notifBtn, fillLp(4));
+        stepPts = step(setupBody, "3");
+        hint(setupBody, "Titik diatur di dalam game: panel > Atur titik & area.");
+        TextView tileTitle = text(setupBody, "Tombol cepat (disarankan)", 14, TXT, true);
+        tileTitle.setPadding(0, dp(12), 0, 0);
+        hint(setupBody, "Di dalam game, tarik layar dari atas dan ketuk \"Bunker Helper\": panel muncul tanpa keluar game.");
+        if (Build.VERSION.SDK_INT >= 33) {
+            setupBody.addView(chip("Tambah tombol cepat", BTN, v -> addTile()), fillLp(4));
+        } else {
+            hint(setupBody, "Tambahkan manual: tarik panel notifikasi, tekan ikon pensil / edit, lalu seret \"Bunker Helper\" ke atas.");
         }
 
-        // ---------------------------------------------------------- mulai
-        header("Mulai");
-        chkCapture = status();
-        Button show = button("TAMPILKAN PANEL DI ATAS GAME", v -> openPanel());
-        styleMain(show, 0xFF2E7D32);
-        root.addView(show, fill());
-        small("Panel berisi 4 kartu: Auto tap, Tahan, Aturan 1, Aturan 2. Ketuk kartu untuk nyala / mati "
-                + "(hijau = jalan, oranye = menunggu / jeda, abu-abu = mati). Tombol — mengecilkan panel menjadi "
-                + "bar titik-titik kecil; ketuk bar untuk membuka panel lagi, tahan dan geser untuk memindahkannya.");
-        liveStatus = small("-");
-        Button stop = button("Hentikan semua", v -> stopAll());
-        root.addView(stop, fill());
-
         // ---------------------------------------------------------- auto tap
-        header("Auto tap (ketuk berulang)");
-        small("Mengetuk titik A1..A5. Titik diatur di panel: Atur titik & area (jumlah titik: Lainnya > A).");
-        label("Jeda antar ketukan (ms) - bisa juga diubah di panel dengan − / +:");
-        autoInterval = edit(false);
-        label("Lama jari menekan (ms):");
-        autoPress = edit(false);
-        RadioGroup ag = new RadioGroup(this);
-        autoAlt = radio("Bergantian: A1, lalu A2, lalu A3... (satu titik per ketukan)");
-        autoTogether = radio("Bersamaan: semua titik diketuk sekaligus");
-        ag.addView(autoAlt);
-        ag.addView(autoTogether);
-        root.addView(ag);
-        label("Berhenti setelah (kali), 0 = terus sampai dimatikan:");
-        autoLimit = edit(false);
+        LinearLayout s1 = section(root, "Auto tap", "Ketuk titik A berulang");
+        stepper(s1, "Jeda antar ketukan", Prefs.AUTO_INTERVAL, Prefs.D_AUTO_INTERVAL,
+                new int[] { 50, 100, 150, 200, 300, 500, 750, 1000, 1500, 2000, 3000, 5000, 10000 }, "ms");
+        stepper(s1, "Lama jari menekan", Prefs.AUTO_PRESS, Prefs.D_AUTO_PRESS,
+                new int[] { 10, 15, 25, 40, 60, 100, 150, 250, 500, 1000 }, "ms");
+        choice(s1, "Kalau ada beberapa titik A", Prefs.AUTO_MODE, 0,
+                new String[] { "Bergantian: A1, lalu A2, ... (satu titik per ketukan)", "Bersamaan: semua titik sekaligus" }, null);
+        stepper(s1, "Berhenti setelah", Prefs.AUTO_LIMIT, 0,
+                new int[] { 0, 10, 25, 50, 100, 200, 500, 1000, 5000 }, "kali");
 
         // ---------------------------------------------------------- tahan
-        header("Tahan (jari ditahan terus)");
-        small("Menahan titik H1..H3 terus sampai dimatikan (misalnya tombol jalan / joystick). "
-                + "Saat game tidak aktif atau karakter mati, jari dilepas dulu, lalu ditahan lagi.\n"
-                + "Catatan Android: setiap kali Anda sendiri menyentuh layar, tahanan bisa terlepas sebentar, "
-                + "lalu otomatis ditahan lagi. Auto tap dan aturan tetap bisa jalan bersamaan.");
+        LinearLayout s2 = section(root, "Tahan", "Jari ditahan di titik H");
+        hint(s2, "Menahan titik H1..H3 terus sampai dimatikan (misalnya tombol jalan). Saat game tidak aktif atau "
+                + "karakter mati, jari dilepas dulu lalu ditahan lagi.\n\nCatatan Android: setiap kali Anda sendiri "
+                + "menyentuh layar, tahanan bisa terlepas sebentar; aplikasi langsung menahannya lagi.");
 
         // ---------------------------------------------------------- aturan 1
-        header("Aturan 1: ketuk saat tulisan MUNCUL");
-        label("Tulisan yang ditunggu (pisahkan dengan | jika lebih dari satu):");
-        r1Text = edit(true);
-        RadioGroup tg = new RadioGroup(this);
-        r1TapText = radio("Ketuk tulisannya langsung (disarankan)");
-        r1TapPts = radio("Ketuk titik T1..T3 (atur di panel)");
-        tg.addView(r1TapText);
-        tg.addView(r1TapPts);
-        root.addView(tg);
-        r1Once = check("Sekali per kemunculan (lalu tunggu tulisan hilang)");
-        small("Tidak dicentang: terus diketuk selama tulisan masih terlihat, dengan jeda di bawah.");
-        r1Confirm = check("Pastikan dulu: tulisan harus terbaca 2x berturut-turut");
-        label("Jeda antar ketukan (ms):");
-        r1Cooldown = edit(false);
-        label("Lama jari menekan (ms):");
-        r1Press = edit(false);
+        LinearLayout s3 = section(root, "Aturan 1", "Ketuk saat tulisan muncul");
+        field(s3, "Tulisan yang ditunggu (pisahkan dengan |)", Prefs.R1_TEXT, Prefs.D_R1_TEXT);
+        offsetBox = new LinearLayout(this);
+        offsetBox.setOrientation(LinearLayout.VERTICAL);
+        choice(s3, "Yang diketuk", Prefs.R1_TARGET, Prefs.T_BESIDE,
+                new String[] { "Tengah tulisannya", "Titik T1..T3 (atur di panel)", "Di samping tulisan (disarankan)" },
+                v -> updateOffsetBox());
+        s3.addView(offsetBox);
+        stepper(offsetBox, "Geser ke kiri dari tulisan", Prefs.R1_OFF_X, Prefs.D_R1_OFF_X,
+                new int[] { 0, 10, 20, 30, 40, 50, 60, 80, 100, 120, 150 }, "dp");
+        stepper(offsetBox, "Geser ke bawah (minus = atas)", Prefs.R1_OFF_Y, 0,
+                new int[] { -60, -40, -30, -20, -10, 0, 10, 20, 30, 40, 60 }, "dp");
+        hint(offsetBox, "Mengetuk tombol / ikon di kiri tulisan, jadi tulisannya tidak tertutup bekas ketukan "
+                + "dan tetap bisa dibaca.");
+        toggle(s3, "Sekali per kemunculan", "Lalu tunggu tulisan hilang. Mati: diketuk berulang selama terlihat.",
+                Prefs.R1_ONCE, false);
+        toggle(s3, "Pastikan dulu (terbaca 2x)", "Mencegah salah ketuk karena salah baca sekali.", Prefs.R1_CONFIRM, true);
+        stepper(s3, "Jeda antar ketukan", Prefs.R1_COOLDOWN, Prefs.D_R1_COOLDOWN,
+                new int[] { 300, 500, 750, 1000, 1500, 2000, 3000, 5000 }, "ms");
+        stepper(s3, "Lama jari menekan", Prefs.R1_PRESS, 60, new int[] { 15, 25, 40, 60, 100, 150, 250 }, "ms");
+        hint(s3, "Ada titik / lingkaran putih di tempat ketukan? Matikan \"Tampilkan ketukan\" dan "
+                + "\"Lokasi penunjuk\" di Opsi pengembang.");
 
         // ---------------------------------------------------------- aturan 2
-        header("Aturan 2: ketuk saat tulisan HILANG");
-        small("Mengetuk titik Q (tombol skill Bunker) kalau SEMUA tulisan di bawah tidak terlihat cukup lama "
-                + "(bunker rusak). Kalau ada lebih dari satu titik Q, diketuk berurutan.");
-        label("Tulisan yang menandakan bunker ada (pisahkan dengan |):");
-        r2Text = edit(true);
-        label("Dianggap hilang setelah (ms):");
-        r2Absent = edit(false);
-        label("Jeda sebelum ketuk lagi (ms):");
-        r2Cooldown = edit(false);
-        label("Maks ketuk sampai tulisan terlihat lagi (hemat gems):");
-        r2Max = edit(false);
-        r2Safety = check("Pengaman: tunggu tulisan terlihat sekali dulu");
-        small("Dicentang: baru boleh mengetuk setelah tulisan pernah terlihat sejak dinyalakan. "
-                + "Tidak dicentang: langsung aktif.");
-        label("Lama jari menekan (ms):");
-        r2Press = edit(false);
+        LinearLayout s4 = section(root, "Aturan 2", "Ketuk Q saat tulisan hilang");
+        field(s4, "Tulisan yang menandakan bunker ada (pisahkan dengan |)", Prefs.R2_TEXT, Prefs.D_R2_TEXT);
+        stepper(s4, "Dianggap hilang setelah", Prefs.R2_ABSENT, Prefs.D_R2_ABSENT,
+                new int[] { 300, 500, 750, 1000, 1500, 2000, 3000, 5000, 8000 }, "ms");
+        stepper(s4, "Jeda sebelum ketuk lagi", Prefs.R2_COOLDOWN, Prefs.D_R2_COOLDOWN,
+                new int[] { 500, 1000, 1500, 2000, 3000, 5000, 8000, 10000 }, "ms");
+        stepper(s4, "Maks ketuk sampai terlihat lagi", Prefs.R2_MAX, Prefs.D_R2_MAX,
+                new int[] { 1, 2, 3, 4, 5, 8, 10, 20 }, "kali");
+        toggle(s4, "Pengaman", "Baru boleh mengetuk setelah tulisan pernah terlihat sejak dinyalakan.",
+                Prefs.R2_SAFETY, false);
+        stepper(s4, "Lama jari menekan", Prefs.R2_PRESS, 60, new int[] { 15, 25, 40, 60, 100, 150, 250 }, "ms");
+        hint(s4, "Titik Q (tombol skill Bunker) diatur di panel. Kalau ada beberapa titik Q, diketuk berurutan.");
 
-        // ---------------------------------------------------------- area & OCR
-        header("Area baca dan OCR");
-        regOn = check("Hanya baca area pilihan (kotak kuning)");
-        regShare = check("Aturan 2 memakai area 1 yang sama");
-        small("Tidak dicentang: aturan 2 punya kotak sendiri (Area 2, kotak biru muda) di mode Atur titik & area.");
-        gateOn = check("Cek warna hijau dulu (lebih cepat & hemat baterai)");
-        small("Kalau di area tidak ada tombol hijau, tulisan dianggap tidak ada tanpa membaca. Matikan kalau tombol di game Anda tidak hijau.");
-        label("Periksa layar setiap (ms):");
-        scanMs = edit(false);
+        // ---------------------------------------------------------- area & baca layar
+        LinearLayout s5 = section(root, "Area dan baca layar", "Kotak kuning, cek hijau, kecepatan");
+        toggle(s5, "Hanya baca area pilihan", "Kotak kuning. Mati: seluruh layar dibaca (lebih berat).", Prefs.REG_ON, true);
+        toggle(s5, "Aturan 2 memakai area 1", "Mati: aturan 2 punya kotak sendiri (Area baca 2).", Prefs.REG_SHARE, true);
+        toggle(s5, "Cek warna hijau dulu", "Tidak ada tombol hijau = tidak ada tulisan, tanpa membaca. Hemat baterai.",
+                Prefs.GATE_ON, true);
+        stepper(s5, "Abaikan bacaan setelah mengetuk", Prefs.BLIND_MS, Prefs.D_BLIND_MS,
+                new int[] { 0, 300, 500, 750, 1000, 1500, 2000, 3000 }, "ms");
+        hint(s5, "Sesaat setelah aturan 1 / 2 mengetuk, bekas ketukan bisa menutupi tulisan. "
+                + "Selama waktu ini hasil baca tidak dipakai.");
+        stepper(s5, "Periksa layar setiap", Prefs.SCAN_MS, Prefs.D_SCAN_MS,
+                new int[] { 50, 100, 150, 200, 300, 500, 1000 }, "ms");
 
         // ---------------------------------------------------------- hanya saat game
-        header("Hanya saat game aktif");
-        gameOnly = check("Jeda semua fitur saat game tidak di depan");
-        small("Saat Anda pindah ke aplikasi lain, tidak ada yang diketuk dan layar tidak dibaca. "
-                + "Lanjut sendiri saat kembali ke game.");
-        label("Nama paket game (pisahkan dengan |):");
-        gamePkgs = edit(true);
-        gameNow = small("-");
+        LinearLayout s6 = section(root, "Hanya saat game aktif", "Jeda saat pindah aplikasi");
+        toggle(s6, "Jeda saat game tidak di depan", "Tidak ada ketukan dan layar tidak dibaca. Lanjut sendiri saat kembali.",
+                Prefs.GAME_ONLY, true);
+        field(s6, "Nama paket game (pisahkan dengan |)", Prefs.GAME_PKGS, Prefs.D_GAME_PKGS);
+        gameNow = hint(s6, "-");
 
         // ---------------------------------------------------------- jeda saat mati
-        header("Jeda saat karakter mati");
-        deathOn = check("Jeda auto tap & tahan saat karakter mati");
-        small("Kalau tulisan di bawah terlihat (layar mati / spectating), auto tap dan tahan berhenti sementara, "
-                + "lalu lanjut sendiri. Butuh izin rekam layar.");
-        label("Tulisan saat mati (pisahkan dengan |):");
-        deathText = edit(true);
-        label("Lanjut lagi setelah tulisan hilang selama (ms):");
-        deathResume = edit(false);
+        LinearLayout s7 = section(root, "Jeda saat karakter mati", "Untuk auto tap dan tahan");
+        toggle(s7, "Jeda saat mati", "Kalau tulisan di bawah terlihat, auto tap dan tahan berhenti sementara. Butuh rekam layar.",
+                Prefs.DEATH_ON, true);
+        field(s7, "Tulisan saat mati (pisahkan dengan |)", Prefs.DEATH_TEXT, Prefs.D_DEATH_TEXT);
+        stepper(s7, "Lanjut setelah tulisan hilang", Prefs.DEATH_RESUME, Prefs.D_DEATH_RESUME,
+                new int[] { 500, 1000, 1500, 2000, 3000, 5000 }, "ms");
 
         // ---------------------------------------------------------- catatan
-        header("Catatan kejadian");
-        logText = small("-");
+        LinearLayout s8 = section(root, "Catatan kejadian", "Apa yang diketuk dan kenapa");
+        logText = text(s8, "-", 12, SEC, false);
+        logText.setTypeface(Typeface.MONOSPACE);
         logText.setTextIsSelectable(true);
-        LinearLayout lr = row();
-        lr.addView(button("Salin catatan", v -> copy("Bunker Helper log", State.logTail(300))), weight());
-        lr.addView(button("Bersihkan", v -> { State.clearLog(); refreshStatus(); }), weight());
+        LinearLayout lr = row(s8);
+        lr.addView(chip("Salin", BTN, v -> copy("Bunker Helper log", State.logTail(300))), weightLp(0));
+        lr.addView(chip("Bersihkan", BTN, v -> { State.clearLog(); refreshStatus(); }), weightLp(6));
 
         // ---------------------------------------------------------- lanjutan
-        advBtn = button("Lanjutan ▾", v -> toggleAdvanced());
-        LinearLayout.LayoutParams lp = fill();
-        lp.topMargin = dp(24);
-        root.addView(advBtn, lp);
-        advanced = new LinearLayout(this);
-        advanced.setOrientation(LinearLayout.VERTICAL);
-        advanced.setVisibility(View.GONE);
-        root.addView(advanced);
-        LinearLayout mainRoot = root;
-        root = advanced; // elemen berikut masuk ke bagian lanjutan
-
-        label("Arah gambar rekaman (beberapa HP merekam layar terbalik):");
-        RadioGroup rg = new RadioGroup(this);
-        orAuto = radio("Otomatis (disarankan)");
-        orNormal = radio("Normal");
-        orFlip = radio("Terbalik 180 derajat (paling hemat jika HP Anda memang terbalik)");
-        rg.addView(orAuto);
-        rg.addView(orNormal);
-        rg.addView(orFlip);
-        advanced.addView(rg);
-
-        header("Yang dilihat aplikasi");
-        infoText = small("-");
+        LinearLayout s9 = section(root, "Lanjutan", "Arah gambar, yang dilihat aplikasi, error");
+        choice(s9, "Arah gambar rekaman", Prefs.ORIENT, 0,
+                new String[] { "Otomatis (disarankan)", "Normal", "Terbalik 180 derajat" }, null);
+        TextView seen = text(s9, "Yang dilihat aplikasi", 14, TXT, true);
+        seen.setPadding(0, dp(14), 0, 0);
+        infoText = hint(s9, "-");
         debugImage = new ImageView(this);
         debugImage.setAdjustViewBounds(true);
-        debugImage.setBackgroundColor(0xFFEEEEEE);
-        advanced.addView(debugImage, fill());
-        small("Gambar = bagian layar yang terakhir dibaca. Tulisannya harus tegak (tidak terbalik).");
-        liveText = small("-");
-
-        header("Catatan error");
-        errText = small("-");
+        debugImage.setBackgroundColor(0xFF2A2A2A);
+        s9.addView(debugImage, fillLp(4));
+        hint(s9, "Bagian layar yang terakhir dibaca. Tulisannya harus tegak (tidak terbalik).");
+        liveText = text(s9, "-", 12, SEC, false);
+        TextView errTitle = text(s9, "Catatan error", 14, TXT, true);
+        errTitle.setPadding(0, dp(14), 0, 0);
+        errText = text(s9, "-", 11, SEC, false);
         errText.setTextIsSelectable(true);
-        LinearLayout er = row();
-        er.addView(button("Salin catatan error", v -> copy("Bunker Helper error", errorReport())), weight());
-        er.addView(button("Hapus", v -> { CrashLog.clear(this); toast("Catatan error dihapus."); }), weight());
-
-        root = mainRoot;
+        LinearLayout er = row(s9);
+        er.addView(chip("Salin catatan error", BTN, v -> copy("Bunker Helper error", errorReport())), weightLp(0));
+        er.addView(chip("Hapus", BTN, v -> { CrashLog.clear(this); toast("Catatan error dihapus."); }), weightLp(6));
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        sp = Prefs.get(this);
-        bind();
+        bindAll();
         h.post(refresher);
     }
 
-    @Override protected void onPause() { save(); h.removeCallbacks(refresher); super.onPause(); }
-
-    // ================================================================== isi / simpan kolom
-
-    private void bind() {
-        profileText.setText("Profil aktif: " + Prefs.current(this));
-        autoInterval.setText(String.valueOf(sp.getInt(Prefs.AUTO_INTERVAL, Prefs.D_AUTO_INTERVAL)));
-        autoPress.setText(String.valueOf(sp.getInt(Prefs.AUTO_PRESS, Prefs.D_AUTO_PRESS)));
-        autoLimit.setText(String.valueOf(sp.getInt(Prefs.AUTO_LIMIT, 0)));
-        (sp.getInt(Prefs.AUTO_MODE, 0) == 1 ? autoTogether : autoAlt).setChecked(true);
-
-        r1Text.setText(sp.getString(Prefs.R1_TEXT, Prefs.D_R1_TEXT));
-        (sp.getInt(Prefs.R1_TARGET, 0) == 1 ? r1TapPts : r1TapText).setChecked(true);
-        r1Once.setChecked(sp.getBoolean(Prefs.R1_ONCE, false));
-        r1Confirm.setChecked(sp.getBoolean(Prefs.R1_CONFIRM, true));
-        r1Cooldown.setText(String.valueOf(sp.getInt(Prefs.R1_COOLDOWN, Prefs.D_R1_COOLDOWN)));
-        r1Press.setText(String.valueOf(sp.getInt(Prefs.R1_PRESS, 60)));
-
-        r2Text.setText(sp.getString(Prefs.R2_TEXT, Prefs.D_R2_TEXT));
-        r2Absent.setText(String.valueOf(sp.getInt(Prefs.R2_ABSENT, Prefs.D_R2_ABSENT)));
-        r2Cooldown.setText(String.valueOf(sp.getInt(Prefs.R2_COOLDOWN, Prefs.D_R2_COOLDOWN)));
-        r2Max.setText(String.valueOf(sp.getInt(Prefs.R2_MAX, Prefs.D_R2_MAX)));
-        r2Safety.setChecked(sp.getBoolean(Prefs.R2_SAFETY, false));
-        r2Press.setText(String.valueOf(sp.getInt(Prefs.R2_PRESS, 60)));
-
-        regOn.setChecked(sp.getBoolean(Prefs.REG_ON, true));
-        regShare.setChecked(sp.getBoolean(Prefs.REG_SHARE, true));
-        gateOn.setChecked(sp.getBoolean(Prefs.GATE_ON, true));
-        scanMs.setText(String.valueOf(sp.getInt(Prefs.SCAN_MS, Prefs.D_SCAN_MS)));
-        int om = sp.getInt(Prefs.ORIENT, 0);
-        (om == 1 ? orNormal : (om == 2 ? orFlip : orAuto)).setChecked(true);
-
-        gameOnly.setChecked(sp.getBoolean(Prefs.GAME_ONLY, true));
-        gamePkgs.setText(sp.getString(Prefs.GAME_PKGS, Prefs.D_GAME_PKGS));
-        deathOn.setChecked(sp.getBoolean(Prefs.DEATH_ON, true));
-        deathText.setText(sp.getString(Prefs.DEATH_TEXT, Prefs.D_DEATH_TEXT));
-        deathResume.setText(String.valueOf(sp.getInt(Prefs.DEATH_RESUME, Prefs.D_DEATH_RESUME)));
+    @Override
+    protected void onPause() {
+        h.removeCallbacks(refresher);
+        super.onPause();
     }
 
-    private void save() {
-        if (sp == null) return;
-        sp.edit()
-                .putInt(Prefs.AUTO_INTERVAL, num(autoInterval, Prefs.D_AUTO_INTERVAL, 50))
-                .putInt(Prefs.AUTO_PRESS, Math.min(5000, num(autoPress, Prefs.D_AUTO_PRESS, 1)))
-                .putInt(Prefs.AUTO_LIMIT, num(autoLimit, 0, 0))
-                .putInt(Prefs.AUTO_MODE, autoTogether.isChecked() ? 1 : 0)
-                .putString(Prefs.R1_TEXT, r1Text.getText().toString())
-                .putInt(Prefs.R1_TARGET, r1TapPts.isChecked() ? 1 : 0)
-                .putBoolean(Prefs.R1_ONCE, r1Once.isChecked())
-                .putBoolean(Prefs.R1_CONFIRM, r1Confirm.isChecked())
-                .putInt(Prefs.R1_COOLDOWN, num(r1Cooldown, Prefs.D_R1_COOLDOWN, 200))
-                .putInt(Prefs.R1_PRESS, Math.min(5000, num(r1Press, 60, 1)))
-                .putString(Prefs.R2_TEXT, r2Text.getText().toString())
-                .putInt(Prefs.R2_ABSENT, num(r2Absent, Prefs.D_R2_ABSENT, 100))
-                .putInt(Prefs.R2_COOLDOWN, num(r2Cooldown, Prefs.D_R2_COOLDOWN, 100))
-                .putInt(Prefs.R2_MAX, Math.max(1, num(r2Max, Prefs.D_R2_MAX, 1)))
-                .putBoolean(Prefs.R2_SAFETY, r2Safety.isChecked())
-                .putInt(Prefs.R2_PRESS, Math.min(5000, num(r2Press, 60, 1)))
-                .putBoolean(Prefs.REG_ON, regOn.isChecked())
-                .putBoolean(Prefs.REG_SHARE, regShare.isChecked())
-                .putBoolean(Prefs.GATE_ON, gateOn.isChecked())
-                .putInt(Prefs.SCAN_MS, num(scanMs, Prefs.D_SCAN_MS, 30))
-                .putInt(Prefs.ORIENT, orNormal.isChecked() ? 1 : (orFlip.isChecked() ? 2 : 0))
-                .putBoolean(Prefs.GAME_ONLY, gameOnly.isChecked())
-                .putString(Prefs.GAME_PKGS, gamePkgs.getText().toString().trim())
-                .putBoolean(Prefs.DEATH_ON, deathOn.isChecked())
-                .putString(Prefs.DEATH_TEXT, deathText.getText().toString())
-                .putInt(Prefs.DEATH_RESUME, num(deathResume, Prefs.D_DEATH_RESUME, 300))
-                .apply();
+    private void bindAll() {
+        sp = Prefs.get(this);
+        profileName.setText(Prefs.current(this));
+        for (Bound b : bounds) b.load();
+        updateOffsetBox();
+    }
+
+    private void updateOffsetBox() {
+        if (offsetBox == null || sp == null) return;
+        offsetBox.setVisibility(sp.getInt(Prefs.R1_TARGET, Prefs.T_BESIDE) == Prefs.T_BESIDE ? View.VISIBLE : View.GONE);
+    }
+
+    // ================================================================== kontrol pengaturan
+
+    /** Baris: nama, lalu tombol  -  nilai  +. Ketuk nilai untuk mengetik angka sendiri. */
+    private void stepper(LinearLayout parent, String label, final String key, final int def, final int[] steps, final String unit) {
+        LinearLayout r = row(parent);
+        r.setPadding(0, dp(8), 0, dp(2));
+        TextView l = text(r, label, 14, TXT, false);
+        l.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        final TextView val = new TextView(this);
+        val.setTextSize(14);
+        val.setTextColor(TXT);
+        val.setTypeface(Typeface.DEFAULT_BOLD);
+        val.setGravity(Gravity.CENTER);
+        val.setMinWidth(dp(78));
+        final Bound load = () -> val.setText(fmtVal(sp.getInt(key, def), unit));
+        View.OnClickListener step = v -> {
+            haptic(v);
+            int dir = (Integer) v.getTag();
+            int cur = sp.getInt(key, def);
+            int idx = 0;
+            for (int i = 0; i < steps.length; i++) if (steps[i] <= cur) idx = i;
+            if (dir > 0 && steps[idx] < cur) idx--;
+            if (cur < steps[0]) idx = dir > 0 ? -1 : 0;
+            idx = Math.max(0, Math.min(steps.length - 1, idx + dir));
+            sp.edit().putInt(key, steps[idx]).apply();
+            load.load();
+        };
+        TextView minus = chip("−", BTN, step);
+        minus.setTag(-1);
+        TextView plus = chip("+", BTN, step);
+        plus.setTag(1);
+        val.setOnClickListener(v -> askNumber(label, key, def, steps[0], unit, load));
+        r.addView(minus, wrapLp(6));
+        r.addView(val, wrapLp(0));
+        r.addView(plus, wrapLp(0));
+        bounds.add(load);
+    }
+
+    private void askNumber(String label, String key, int def, int min, String unit, Bound after) {
+        final EditText e = new EditText(this);
+        e.setInputType(InputType.TYPE_CLASS_NUMBER | (min < 0 ? InputType.TYPE_NUMBER_FLAG_SIGNED : 0));
+        e.setText(String.valueOf(sp.getInt(key, def)));
+        e.setSelectAllOnFocus(true);
+        new AlertDialog.Builder(this)
+                .setTitle(label + " (" + unit + ")")
+                .setView(e)
+                .setPositiveButton("Simpan", (d, w) -> {
+                    try {
+                        int v = Math.max(min, Integer.parseInt(e.getText().toString().trim()));
+                        sp.edit().putInt(key, v).apply();
+                        after.load();
+                    } catch (Exception ex) {
+                        toast("Angka tidak valid.");
+                    }
+                })
+                .setNegativeButton("Batal", null)
+                .show();
+    }
+
+    private static String fmtVal(int v, String unit) {
+        if ("ms".equals(unit)) {
+            if (v >= 1000) return String.format(Locale.US, "%.1f dtk", v / 1000.0).replace('.', ',');
+            return v + " ms";
+        }
+        if ("kali".equals(unit) && v == 0) return "terus";
+        return v + " " + unit;
+    }
+
+    private void toggle(LinearLayout parent, String label, String desc, final String key, final boolean def) {
+        LinearLayout r = row(parent);
+        r.setPadding(0, dp(10), 0, dp(2));
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        r.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        text(col, label, 14, TXT, false);
+        if (desc != null) text(col, desc, 12, MUTED, false);
+        final Switch sw = new Switch(this);
+        r.addView(sw, wrapLp(10));
+        final boolean[] loading = { false };
+        sw.setOnCheckedChangeListener((b, on) -> {
+            if (!loading[0]) sp.edit().putBoolean(key, on).apply();
+        });
+        r.setOnClickListener(v -> sw.toggle());
+        bounds.add(() -> {
+            loading[0] = true;
+            sw.setChecked(sp.getBoolean(key, def));
+            loading[0] = false;
+        });
+    }
+
+    /** Pilihan satu dari beberapa (daftar tombol, yang dipilih berwarna). */
+    private void choice(LinearLayout parent, String label, final String key, final int def, String[] options,
+                        final View.OnClickListener after) {
+        TextView l = text(parent, label, 13, SEC, false);
+        l.setPadding(0, dp(10), 0, dp(2));
+        final TextView[] opts = new TextView[options.length];
+        final Bound load = () -> {
+            int cur = sp.getInt(key, def);
+            for (int i = 0; i < opts.length; i++) {
+                boolean on = i == cur;
+                opts[i].setBackground(rounded(on ? SEL : BTN, 8));
+                opts[i].setText((on ? "◉  " : "○  ") + opts[i].getTag());
+            }
+        };
+        for (int i = 0; i < options.length; i++) {
+            final int k = i;
+            TextView o = chip(options[i], BTN, v -> {
+                haptic(v);
+                sp.edit().putInt(key, k).apply();
+                load.load();
+                if (after != null) after.onClick(v);
+            });
+            o.setTag(options[i]);
+            o.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+            o.setTypeface(Typeface.DEFAULT);
+            opts[i] = o;
+            parent.addView(o, fillLp(4));
+        }
+        bounds.add(load);
+    }
+
+    private void field(LinearLayout parent, String label, final String key, final String def) {
+        TextView l = text(parent, label, 13, SEC, false);
+        l.setPadding(0, dp(10), 0, 0);
+        final EditText e = new EditText(this);
+        e.setSingleLine(true);
+        e.setTextColor(TXT);
+        e.setHintTextColor(MUTED);
+        e.setTextSize(15);
+        parent.addView(e, fillLp(0));
+        final boolean[] loading = { false };
+        e.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void afterTextChanged(Editable s) {
+                if (!loading[0]) sp.edit().putString(key, s.toString().trim()).apply();
+            }
+        });
+        bounds.add(() -> {
+            loading[0] = true;
+            e.setText(sp.getString(key, def));
+            loading[0] = false;
+        });
     }
 
     // ================================================================== profil
 
-    private void switchTo(String name) {
-        save();
+    private void afterProfileChange(String msg) {
         State.stopAll();
-        Prefs.setCurrent(this, name);
-        sp = Prefs.get(this);
-        bind();
-        State.log("Profil dimuat: " + name);
-        toast("Profil \"" + name + "\" dimuat.");
+        bindAll();
+        State.log(msg);
+        toast(msg + ".");
     }
 
     private void pickProfile() {
         final List<String> list = Prefs.profiles(this);
         new AlertDialog.Builder(this)
                 .setTitle("Pilih profil")
-                .setItems(list.toArray(new String[0]), (d, which) -> switchTo(list.get(which)))
+                .setItems(list.toArray(new String[0]), (d, which) -> {
+                    Prefs.setCurrent(this, list.get(which));
+                    afterProfileChange("Profil dimuat: " + list.get(which));
+                })
                 .setNegativeButton("Batal", null)
                 .show();
     }
@@ -386,22 +488,17 @@ public class MainActivity extends Activity {
     private void newProfile() {
         final EditText e = new EditText(this);
         e.setSingleLine(true);
-        e.setHint("misalnya: Farm malam");
+        e.setHint("Farm malam");
         new AlertDialog.Builder(this)
-                .setTitle("Profil baru (salinan dari profil sekarang)")
+                .setTitle("Profil baru (salinan profil sekarang)")
                 .setView(e)
                 .setPositiveButton("Buat", (d, w) -> {
-                    save();
                     String name = Prefs.cleanName(e.getText().toString());
                     if (!Prefs.createProfile(this, name)) {
                         toast("Nama kosong atau sudah dipakai.");
                         return;
                     }
-                    State.stopAll();
-                    sp = Prefs.get(this);
-                    bind();
-                    State.log("Profil baru dibuat: " + name);
-                    toast("Profil \"" + name + "\" dibuat dan sedang dipakai.");
+                    afterProfileChange("Profil baru dibuat: " + name);
                 })
                 .setNegativeButton("Batal", null)
                 .show();
@@ -417,12 +514,8 @@ public class MainActivity extends Activity {
                 .setTitle("Hapus profil \"" + cur + "\"?")
                 .setMessage("Semua pengaturan di profil ini hilang dan tidak bisa dibatalkan.")
                 .setPositiveButton("Hapus", (d, w) -> {
-                    State.stopAll();
                     Prefs.deleteProfile(this, cur);
-                    sp = Prefs.get(this);
-                    bind();
-                    State.log("Profil dihapus: " + cur);
-                    toast("Profil dihapus. Sekarang memakai \"" + Prefs.current(this) + "\".");
+                    afterProfileChange("Profil dihapus: " + cur);
                 })
                 .setNegativeButton("Batal", null)
                 .show();
@@ -431,15 +524,13 @@ public class MainActivity extends Activity {
     // ================================================================== aksi
 
     private void openPanel() {
-        save();
         if (TapService.instance == null) {
             toast("Nyalakan dulu Aksesibilitas \"Bunker Helper (ketuk otomatis)\".");
             startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
             return;
         }
-        // panel langsung muncul; izin rekam layar baru diminta saat fitur yang butuh dinyalakan
         TapService.instance.showPanel();
-        toast("Panel muncul. Buka game. Lain kali pakai tombol cepat di panel notifikasi supaya tidak perlu keluar game.");
+        toast("Panel muncul. Buka game. Lain kali pakai tombol cepat supaya tidak perlu keluar game.");
         moveTaskToBack(true);
     }
 
@@ -491,56 +582,54 @@ public class MainActivity extends Activity {
         toast("Disalin. Tempel (paste) ke chat untuk dikirim.");
     }
 
-    private void toggleAdvanced() {
-        advOpen = !advOpen;
-        advanced.setVisibility(advOpen ? View.VISIBLE : View.GONE);
-        advBtn.setText(advOpen ? "Lanjutan ▴" : "Lanjutan ▾");
-    }
-
     private void refreshStatus() {
         long crashAt = Prefs.app(this).getLong(CrashLog.LAST_CRASH_AT, 0);
         if (crashAt > 0) {
             crashWarn.setVisibility(View.VISIBLE);
             crashWarn.setText("⚠ Aplikasi pernah berhenti mendadak (" + new java.util.Date(crashAt)
-                    + "). Buka Lanjutan > Catatan error, tekan \"Salin catatan error\", lalu kirim ke Claude.");
+                    + "). Buka Lanjutan, salin catatan error, lalu kirim ke Claude.");
         } else {
             crashWarn.setVisibility(View.GONE);
         }
 
-        boolean a11y = TapService.instance != null;
-        setCheck(chkA11y, a11y, "Aksesibilitas aktif", "Aksesibilitas belum aktif (wajib, untuk mengetuk)");
-        a11yBtn.setVisibility(a11y ? View.GONE : View.VISIBLE);
-        restrictedBtn.setVisibility(a11y ? View.GONE : View.VISIBLE);
+        // ---- status langsung
+        for (int f = 0; f < 4; f++) {
+            int lv = State.level(f);
+            stDot[f].setTextColor(lv == 1 ? GREEN_T : (lv == 2 ? ORANGE_T : MUTED));
+            String s = State.getStatus(f);
+            stLine[f].setText(!State.isOn(f) ? "mati" : (s.isEmpty() ? "nyala" : s));
+            stLine[f].setTextColor(lv == 0 ? MUTED : SEC);
+        }
+        captureLine.setText(State.capturing ? "Rekam layar aktif" : "Rekam layar belum aktif (diminta saat aturan dinyalakan)");
 
+        // ---- persiapan
+        boolean a11y = TapService.instance != null;
         boolean notif = Build.VERSION.SDK_INT < 33
                 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED;
-        setCheck(chkNotif, notif, "Notifikasi diizinkan", "Notifikasi belum diizinkan (disarankan, untuk tombol Stop / Panel)");
-        notifBtn.setVisibility(notif ? View.GONE : View.VISIBLE);
-
         StringBuilder pts = new StringBuilder();
-        boolean anyMissing = false;
+        boolean ptsOk = true;
         for (Prefs.Pts p : Prefs.ALL_PTS) {
             int n = Prefs.count(sp, p), set = Prefs.points(sp, p).size();
-            if (pts.length() > 0) pts.append("   ");
-            pts.append(p.label).append(": ").append(set).append('/').append(n);
-            if (set < n) anyMissing = true;
+            if (pts.length() > 0) pts.append("  ");
+            pts.append(p.label).append(' ').append(set).append('/').append(n);
+            if (set < n) ptsOk = false;
         }
-        setCheck(chkPts, !anyMissing, "Titik sudah diatur (" + pts + ")",
-                "Titik belum semua diatur (" + pts + "). Atur di panel: Atur titik & area");
-        setCheck(chkCapture, State.capturing, "Rekam layar aktif",
-                "Rekam layar belum aktif (diminta saat Aturan 1 / 2 dinyalakan)");
-
-        StringBuilder st = new StringBuilder();
-        for (int f = 0; f < 4; f++) {
-            if (st.length() > 0) st.append('\n');
-            String s = State.getStatus(f);
-            st.append(State.NAMES[f]).append(": ").append(State.isOn(f) ? "ON" + (s.isEmpty() ? "" : " - " + s) : "mati");
-        }
-        liveStatus.setText(st.toString());
+        setStep(stepA11y, a11y, "Aksesibilitas aktif", "Nyalakan Aksesibilitas (wajib, untuk mengetuk)");
+        setStep(stepNotif, notif, "Notifikasi diizinkan", "Izinkan notifikasi (untuk tombol Stop / Panel)");
+        setStep(stepPts, ptsOk, "Titik diatur (" + pts + ")", "Atur titik (" + pts + ")");
+        a11yBtn.setVisibility(a11y ? View.GONE : View.VISIBLE);
+        restrictedBtn.setVisibility(a11y ? View.GONE : View.VISIBLE);
+        notifBtn.setVisibility(notif ? View.GONE : View.VISIBLE);
+        int done = (a11y ? 1 : 0) + (notif ? 1 : 0) + (ptsOk ? 1 : 0);
+        if (!setupForced) setupOpen = done < 3;
+        setupTitle.setText(done == 3 ? "✓  Persiapan selesai (3/3)" : "Persiapan (" + done + "/3)");
+        setupTitle.setTextColor(done == 3 ? GREEN_T : TXT);
+        setupBody.setVisibility(setupOpen ? View.VISIBLE : View.GONE);
+        setupChevron.setText(setupOpen ? "▴" : "▾");
 
         String fg = State.fgPkg;
         gameNow.setText("Aplikasi di depan terakhir: " + (fg.isEmpty() ? "(belum diketahui)" : fg)
-                + "\nUntuk Roblox biasanya: " + Prefs.D_GAME_PKGS);
+                + "\nRoblox biasanya: " + Prefs.D_GAME_PKGS);
 
         if (State.logVersion != shownLogVersion) {
             shownLogVersion = State.logVersion;
@@ -548,129 +637,131 @@ public class MainActivity extends Activity {
             logText.setText(t.isEmpty() ? "(belum ada kejadian)" : t);
         }
 
-        if (advOpen) {
-            errText.setText(errorReport());
-            infoText.setText(State.info == null || State.info.isEmpty() ? "-" : State.info);
-            String t = State.lastText;
-            liveText.setText("Teks terbaca:\n" + (t == null || t.isEmpty() ? "(belum ada teks)" : t));
-            android.graphics.Bitmap b = State.debugBitmap;
-            if (b != null && b != shownBitmap && !b.isRecycled()) {
-                shownBitmap = b;
-                debugImage.setImageBitmap(b);
-            }
+        errText.setText(errorReport());
+        infoText.setText(State.info == null || State.info.isEmpty() ? "-" : State.info);
+        String t = State.lastText;
+        liveText.setText("Teks terbaca:\n" + (t == null || t.isEmpty() ? "(belum ada teks)" : t));
+        android.graphics.Bitmap b = State.debugBitmap;
+        if (b != null && b != shownBitmap && !b.isRecycled()) {
+            shownBitmap = b;
+            debugImage.setImageBitmap(b);
         }
+    }
+
+    private void setStep(TextView t, boolean ok, String yes, String no) {
+        t.setText((ok ? "✓  " : "✗  ") + (ok ? yes : no));
+        t.setTextColor(ok ? GREEN_T : RED_T);
     }
 
     // ================================================================== pembuat tampilan
 
     private int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
 
-    private static int num(EditText e, int def, int min) {
-        try {
-            return Math.max(min, Integer.parseInt(e.getText().toString().trim()));
-        } catch (Exception ex) {
-            return def;
-        }
+    private static void haptic(View v) {
+        try { v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY); } catch (Exception ignored) { }
     }
 
-    private LinearLayout.LayoutParams fill() {
+    private GradientDrawable rounded(int color, int radiusDp) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(color);
+        d.setCornerRadius(dp(radiusDp));
+        return d;
+    }
+
+    private LinearLayout.LayoutParams fillLp(int topDp) {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(6);
+        lp.topMargin = dp(topDp);
         return lp;
     }
 
-    private LinearLayout.LayoutParams weight() {
-        return new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+    private LinearLayout.LayoutParams weightLp(int leftDp) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        lp.leftMargin = dp(leftDp);
+        return lp;
     }
 
-    private void header(String s) {
-        TextView t = new TextView(this);
-        t.setText(s);
-        t.setTextSize(18);
-        t.setTypeface(Typeface.DEFAULT_BOLD);
-        t.setTextColor(Color.BLACK);
-        t.setPadding(0, dp(20), 0, dp(4));
-        root.addView(t);
+    private LinearLayout.LayoutParams wrapLp(int leftDp) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.leftMargin = dp(leftDp);
+        return lp;
     }
 
-    private TextView status() {
-        TextView t = new TextView(this);
-        t.setTextSize(15);
-        t.setTypeface(Typeface.DEFAULT_BOLD);
-        t.setPadding(0, dp(6), 0, dp(2));
-        root.addView(t);
-        return t;
-    }
-
-    private void setCheck(TextView t, boolean ok, String yes, String no) {
-        t.setText(ok ? OK + yes : NO + no);
-        t.setTextColor(ok ? 0xFF2E7D32 : 0xFFD32F2F);
-    }
-
-    private TextView small(String s) {
-        TextView t = new TextView(this);
-        t.setText(s);
-        t.setTextSize(13);
-        t.setTextColor(Color.DKGRAY);
-        t.setPadding(0, dp(2), 0, dp(4));
-        root.addView(t);
-        return t;
-    }
-
-    private void label(String s) {
-        TextView t = new TextView(this);
-        t.setText(s);
-        t.setTextSize(13);
-        t.setPadding(0, dp(8), 0, 0);
-        root.addView(t);
-    }
-
-    private CheckBox check(String s) {
-        CheckBox c = new CheckBox(this);
-        c.setText(s);
-        root.addView(c);
-        return c;
-    }
-
-    private RadioButton radio(String s) {
-        RadioButton b = new RadioButton(this);
-        b.setText(s);
-        b.setId(View.generateViewId());
-        return b;
-    }
-
-    private EditText edit(boolean text) {
-        EditText e = new EditText(this);
-        e.setSingleLine(true);
-        if (!text) e.setInputType(InputType.TYPE_CLASS_NUMBER);
-        root.addView(e, fill());
-        return e;
-    }
-
-    private LinearLayout row() {
+    private LinearLayout row(LinearLayout parent) {
         LinearLayout r = new LinearLayout(this);
         r.setOrientation(LinearLayout.HORIZONTAL);
-        root.addView(r);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        parent.addView(r, fillLp(0));
         return r;
     }
 
-    private Button button(String s, View.OnClickListener l) {
-        Button b = new Button(this);
+    private TextView text(LinearLayout parent, String s, float sp, int color, boolean bold) {
+        TextView t = new TextView(this);
+        t.setText(s);
+        t.setTextSize(sp);
+        t.setTextColor(color);
+        if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
+        parent.addView(t);
+        return t;
+    }
+
+    private TextView hint(LinearLayout parent, String s) {
+        TextView t = text(parent, s, 12, MUTED, false);
+        t.setPadding(0, dp(4), 0, dp(2));
+        return t;
+    }
+
+    private TextView step(LinearLayout parent, String num) {
+        TextView t = text(parent, num, 14, TXT, true);
+        t.setPadding(0, dp(12), 0, dp(4));
+        return t;
+    }
+
+    private TextView chip(String s, int bg, View.OnClickListener l) {
+        TextView b = new TextView(this);
         b.setText(s);
-        b.setAllCaps(false);
-        b.setOnClickListener(l);
+        b.setTextSize(14);
+        b.setTextColor(TXT);
+        b.setTypeface(Typeface.DEFAULT_BOLD);
+        b.setGravity(Gravity.CENTER);
+        b.setPadding(dp(14), dp(10), dp(14), dp(10));
+        b.setBackground(rounded(bg, 10));
+        b.setOnClickListener(v -> { haptic(v); l.onClick(v); });
         return b;
     }
 
-    private void styleMain(Button b, int color) {
-        GradientDrawable d = new GradientDrawable();
-        d.setColor(color);
-        d.setCornerRadius(dp(8));
-        b.setBackground(d);
-        b.setTextColor(Color.WHITE);
-        b.setTypeface(Typeface.DEFAULT_BOLD);
-        b.setTextSize(16);
-        b.setPadding(dp(12), dp(14), dp(12), dp(14));
+    /** Kartu dengan latar sedikit lebih terang. */
+    private LinearLayout card(LinearLayout parent, int topDp) {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setPadding(dp(14), dp(12), dp(14), dp(14));
+        GradientDrawable d = rounded(CARD, 14);
+        d.setStroke(dp(1), STROKE);
+        c.setBackground(d);
+        parent.addView(c, fillLp(topDp));
+        return c;
+    }
+
+    /** Kartu yang bisa dibuka / ditutup. Mengembalikan isi kartu. */
+    private LinearLayout section(LinearLayout parent, String title, String subtitle) {
+        LinearLayout c = card(parent, 10);
+        LinearLayout head = row(c);
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        head.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        text(col, title, 16, TXT, true);
+        text(col, subtitle, 12, MUTED, false);
+        final TextView chev = text(head, "▾", 16, SEC, false);
+        final LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setVisibility(View.GONE);
+        body.setPadding(0, dp(4), 0, 0);
+        c.addView(body);
+        head.setOnClickListener(v -> {
+            boolean open = body.getVisibility() != View.VISIBLE;
+            body.setVisibility(open ? View.VISIBLE : View.GONE);
+            chev.setText(open ? "▴" : "▾");
+        });
+        return body;
     }
 
     private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }

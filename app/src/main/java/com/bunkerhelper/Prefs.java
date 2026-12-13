@@ -187,7 +187,11 @@ public final class Prefs {
     public static final String R1_COOLDOWN = "r1_cooldown"; // jeda antar ketukan (mode ulang)
     public static final String R1_ONCE = "r1_once";
     public static final String R1_CONFIRM = "r1_confirm";
-    public static final String R1_TARGET = "r1_target";     // 0 ketuk tulisannya, 1 ketuk titik T
+    public static final String R1_TARGET = "r1_target";     // 0 tengah tulisan, 1 titik T, 2 di samping tulisan
+    public static final int T_TEXT = 0, T_POINTS = 1, T_BESIDE = 2;
+    public static final String R1_OFF_X = "r1_off_x";       // dp ke KIRI dari tepi kiri tulisan
+    public static final String R1_OFF_Y = "r1_off_y";       // dp ke bawah (negatif = ke atas)
+    public static final int D_R1_OFF_X = 40;
     public static final String R1_PRESS = "r1_press";
     public static final String D_R1_TEXT = "enter bunker";
     public static final int D_R1_COOLDOWN = 1500;
@@ -212,6 +216,9 @@ public final class Prefs {
     public static final String REG_ON = "reg_on";           // false = seluruh layar
     public static final String REG_SHARE = "reg_share";     // aturan 2 memakai area 1
     public static final String GATE_ON = "gate_on";         // cek warna hijau dulu
+    /** Setelah aturan mengetuk, hasil baca layar diabaikan sebentar (bekas ketukan bisa menutupi tulisan). */
+    public static final String BLIND_MS = "blind_ms";
+    public static final int D_BLIND_MS = 1000;
     public static final String SCAN_MS = "scan_ms";
     public static final String ORIENT = "orient";           // 0 otomatis, 1 normal, 2 terbalik 180
     public static final int D_SCAN_MS = 100;
@@ -239,7 +246,7 @@ public final class Prefs {
 
     private static void migrate(SharedPreferences sp) {
         int ver = sp.getInt(VER, 1);
-        if (ver >= 4) return;
+        if (ver >= 5) return;
         SharedPreferences.Editor e = sp.edit();
         if (ver < 2) {
             e.putInt(SCAN_MS, D_SCAN_MS).putInt(R2_ABSENT, D_R2_ABSENT).putInt(R2_COOLDOWN, D_R2_COOLDOWN);
@@ -249,6 +256,8 @@ public final class Prefs {
         }
         // versi 4: panel & posisi pindah ke file umum, R1_ON/R2_ON lama tidak dipakai lagi
         e.remove("r1_on").remove("r2_on").remove("auto_on");
-        e.putInt(VER, 4).commit();
+        // versi 5: aturan 1 mengetuk DI SAMPING tulisan supaya bekas ketukan tidak menutupi tulisannya
+        if (sp.getInt(R1_TARGET, T_TEXT) == T_TEXT) e.putInt(R1_TARGET, T_BESIDE);
+        e.putInt(VER, 5).commit();
     }
 }

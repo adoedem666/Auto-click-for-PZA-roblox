@@ -8,13 +8,14 @@ Aplikasi Android untuk game bunker di Roblox, versi Android dari Auto Key Presse
 |---|---|
 | **Auto tap** | Mengetuk titik **A1..A5** berulang. Bergantian (A1, lalu A2, ...) atau bersamaan. Jeda, lama tekan, dan batas jumlah ketukan bisa diatur. |
 | **Tahan** | Menahan jari di titik **H1..H3** terus (misalnya tombol jalan). Bisa jalan bersamaan dengan auto tap dan aturan. |
-| **Aturan 1** | Saat tulisan (mis. "Enter Bunker") **muncul**: ketuk tulisannya langsung, atau ketuk titik **T1..T3**. Sekali per kemunculan atau berulang. Bisa dipastikan dulu (2x terbaca) supaya tidak salah ketuk. |
+| **Aturan 1** | Saat tulisan (mis. "Enter Bunker") **muncul**: ketuk **di samping tulisan** (bawaan, supaya bekas ketukan tidak menutupi tulisannya), di tengah tulisan, atau di titik **T1..T3**. Sekali per kemunculan atau berulang. Bisa dipastikan dulu (2x terbaca) supaya tidak salah ketuk. |
 | **Aturan 2** | Saat tulisan (mis. "Enter/Exit Bunker") **hilang** cukup lama: ketuk titik **Q** (tombol skill Bunker). Ada jeda antar ketukan, batas ketukan sampai tulisan terlihat lagi (hemat gems), dan pengaman opsional. |
 
 **Juga ada:**
 
-- **Panel 4 kartu:** hijau = jalan, oranye = menunggu / jeda, abu-abu = mati. Ketuk kartu untuk nyala / mati.
-- **Indikator kecil:** tombol **—** mengecilkan panel jadi bar titik-titik (Tap, Tahan, A1, A2) yang selalu di atas game.
+- **Panel 4 kartu:** hijau = jalan, oranye = menunggu / jeda, abu-abu = mati. Ketuk kartu untuk nyala / mati (HP bergetar sedikit).
+- **Indikator kecil:** tombol **—** mengecilkan panel jadi bar titik-titik (Tap, Tahan, A1, A2) yang selalu di atas game. Ketuk bar untuk **menu cepat** (nyala / mati tiap fitur tanpa membuka panel).
+- **Abaikan bacaan sesaat setelah mengetuk:** bekas ketukan yang menutupi tulisan tidak dianggap "tulisan hilang".
 - **Hanya saat game aktif:** semua fitur jeda saat Anda pindah ke aplikasi lain, lalu lanjut sendiri saat kembali ke Roblox.
 - **Jeda saat karakter mati:** auto tap dan tahan berhenti sementara saat layar mati / spectating terlihat.
 - **Profil:** simpan beberapa pengaturan berbeda (titik, area, teks, waktu) dan pindah dengan cepat.
@@ -48,19 +49,20 @@ Buka aplikasi **Bunker Helper**. Bagian **Persiapan** menunjukkan ✓ / ✗ untu
 
 1. Buka Roblox.
 2. Tarik layar dari atas, lalu ketuk **Bunker Helper**. Panel muncul di atas game.
-3. Pertama kali saja: ketuk **Atur titik & area**:
+3. Pertama kali saja: ketuk **Atur titik & area** (panel disembunyikan, muncul toolbar kecil di atas):
    - **kotak kuning (Area 1):** tutupi tombol hijau Enter/Exit Bunker (tarik sudut kanan-bawah untuk mengubah ukuran),
    - **A biru:** tempat auto tap, **H ungu:** tempat yang ditahan, **Q merah:** tombol skill Bunker, **T hijau:** hanya kalau Aturan 1 diatur untuk mengetuk titik,
-   - butuh lebih banyak titik? **Lainnya** > pilih A / H / T / Q > **+**,
-   - lalu tekan **Selesai (simpan)**.
+   - butuh lebih banyak titik? Di toolbar pilih A / H / T / Q, lalu **+** / **−**,
+   - lalu tekan **Selesai**.
 4. Ketuk kartu fitur yang mau dinyalakan. Aturan 1 / 2 meminta izin rekam layar di atas game: pilih **Seluruh layar**.
-5. Tombol **—** mengecilkan panel menjadi bar indikator. Ketuk bar untuk membuka panel lagi, atau tahan dan geser untuk memindahkannya. Tombol **✕** menghentikan semuanya dan menutup panel.
+5. Tombol **—** mengecilkan panel menjadi bar indikator. Ketuk bar untuk menu cepat (di sana juga ada tombol **Panel**), atau tahan dan geser untuk memindahkannya. Tombol **✕** menghentikan semuanya dan menutup panel.
 
 Pengaturan lengkap setiap fitur (teks, jeda, mode, profil, area 2, dll) ada di aplikasi.
 
 ## Catatan
 
 - Jangan letakkan panel atau bar indikator di atas tombol yang harus diketuk.
+- Ada titik / lingkaran putih di tempat ketukan? Matikan **Tampilkan ketukan** dan **Lokasi penunjuk** di Opsi pengembang.
 - Layar HP harus menyala dan Roblox harus terbuka di depan.
 - **Tahan:** Android melepas jari otomatis setiap kali Anda sendiri menyentuh layar; aplikasi langsung menahannya lagi.
 - Kalau tulisan tidak terbaca: buka aplikasi, lalu **Lanjutan > Yang dilihat aplikasi**. Gambar tombolnya harus terlihat tegak.
