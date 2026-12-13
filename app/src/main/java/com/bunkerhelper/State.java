@@ -68,6 +68,10 @@ public final class State {
     public static volatile boolean capturing = false;
     /** Aplikasi yang sedang tampil di depan (kosong = belum diketahui). */
     public static volatile String fgPkg = "";
+    /** Layar izin aplikasi ini (LaunchActivity) sedang tampil di atas game. */
+    public static volatile boolean launchShowing = false;
+    /** Aplikasi di depan sebelum layar izin dibuka (dikembalikan setelah ditutup). */
+    public static volatile String fgBeforeLaunch = "";
     /** Hasil cek "hanya saat game aktif" (diperbarui oleh layanan ketuk). */
     public static volatile boolean gameOk = true;
 

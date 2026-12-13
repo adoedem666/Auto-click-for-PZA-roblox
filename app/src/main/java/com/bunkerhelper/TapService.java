@@ -125,10 +125,19 @@ public class TapService extends AccessibilityService {
         CharSequence pkg = ev.getPackageName(), cls = ev.getClassName();
         if (pkg == null || cls == null) return;
         String p = pkg.toString(), c = cls.toString();
-        // layar izin di atas game (LaunchActivity) tidak dihitung sebagai keluar dari game
+        // Layar izin aplikasi ini (dan dialog izin rekam layar milik sistem di atasnya) tampil di atas game:
+        // itu bukan keluar dari game.
+        if (State.launchShowing) return;
         if (p.equals(getPackageName()) && c.endsWith("LaunchActivity")) return;
-        if (!isActivity(p, c)) return;   // keyboard, dialog, panel notifikasi: abaikan
-        State.fgPkg = p;
+        String fg;
+        if (pkgListed(p, Prefs.get(this).getString(Prefs.GAME_PKGS, Prefs.D_GAME_PKGS))) {
+            fg = p; // apa pun dari game = game ada di depan
+        } else if (isActivity(p, c)) {
+            fg = p; // layar penuh aplikasi lain (bukan keyboard, dialog, panel notifikasi, atau overlay)
+        } else {
+            return;
+        }
+        if (!fg.equals(State.fgPkg)) State.fgPkg = fg;
     }
 
     private boolean isActivity(String p, String c) {
@@ -139,7 +148,8 @@ public class TapService extends AccessibilityService {
                 getPackageManager().getActivityInfo(new ComponentName(p, c), 0);
                 b = true;
             } catch (Exception e) {
-                b = c.endsWith("Activity") && !c.startsWith("android.");
+                // tidak dikenal (dialog sistem, overlay game booster, dll): jangan dianggap keluar dari game
+                b = false;
             }
             if (actCache.size() > 500) actCache.clear();
             actCache.put(k, b);

@@ -23,6 +23,9 @@ public class LaunchActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // selama layar ini (dan dialog izin rekam layar) tampil, game tetap dianggap di depan
+        if (!State.launchShowing) State.fgBeforeLaunch = State.fgPkg;
+        State.launchShowing = true;
         TapService ts = TapService.instance;
         if (ts == null) {
             Toast.makeText(this, "Aksesibilitas \"Bunker Helper (ketuk otomatis)\" belum aktif. Nyalakan dulu.", Toast.LENGTH_LONG).show();
@@ -48,6 +51,13 @@ public class LaunchActivity extends Activity {
             Toast.makeText(this, "Tidak bisa meminta izin rekam layar: " + e.getMessage(), Toast.LENGTH_LONG).show();
             finish();
         }
+    }
+
+    @Override
+    protected void onDestroy() {
+        State.launchShowing = false;
+        if (!State.fgBeforeLaunch.isEmpty()) State.fgPkg = State.fgBeforeLaunch;
+        super.onDestroy();
     }
 
     @Override
