@@ -234,10 +234,9 @@ public class MainActivity extends Activity {
                 new int[] { 1, 2, 3, 4, 5, 8, 10, 20 }, "kali");
         toggle(s4, "Pengaman", "Baru boleh mengetuk setelah tulisan pernah terlihat sejak dinyalakan.",
                 Prefs.R2_SAFETY, false);
-        stepper(s4, "Lama menahan Q", Prefs.R2_PRESS, Prefs.D_R2_PRESS,
-                new int[] { 60, 100, 250, 500, 750, 1000, 1250, 1500, 2000, 2500, 3000 }, "ms");
-        hint(s4, "Skill Bunker di game harus DITAHAN (tulisan \"Hold\" di tombol Q). Kalau bunker tidak terpasang, "
-                + "naikkan nilai ini.");
+        stepper(s4, "Lama jari menekan Q", Prefs.R2_PRESS, Prefs.D_R2_PRESS,
+                new int[] { 15, 25, 40, 60, 100, 150, 200, 250, 300 }, "ms");
+        hint(s4, "Q hanya diketuk singkat (maks 300 ms). Menahan Q di game justru menghapus bunker.");
         hint(s4, "Titik Q (tombol skill Bunker) diatur di panel. Kalau ada beberapa titik Q, diketuk berurutan.");
 
         // ---------------------------------------------------------- area & baca layar

@@ -65,6 +65,6 @@ Pengaturan lengkap setiap fitur (teks, jeda, mode, profil, area 2, dll) ada di a
 - Ada titik / lingkaran putih di tempat ketukan? Matikan **Tampilkan ketukan** dan **Lokasi penunjuk** di Opsi pengembang.
 - Layar HP harus menyala dan Roblox harus terbuka di depan.
 - **Tahan:** saat Anda sendiri menyentuh layar (termasuk panel), jari tahan dilepas dulu dan baru ditahan lagi 2 detik setelah Anda berhenti menyentuh, supaya sentuhan Anda (dan tombol panel) tetap bisa dipakai.
-- **Aturan 2:** skill Bunker harus **ditahan** (tulisan "Hold" di tombol Q), jadi Q ditahan 1 detik (bisa diubah di aplikasi: Aturan 2 > Lama menahan Q).
+- **Aturan 2:** Q hanya **diketuk** singkat (maks 300 ms), karena menahan Q di game menghapus bunker. Tombol merah "Exit Bunker" (di dalam bunker) juga dibaca, jadi bunker tidak dianggap hilang saat Anda di dalamnya.
 - Kalau tulisan tidak terbaca: buka aplikasi, lalu **Lanjutan > Yang dilihat aplikasi**. Gambar tombolnya harus terlihat tegak.
 - Sebagian game melarang auto clicker. Gunakan dengan risiko sendiri.

@@ -216,8 +216,9 @@ public final class Prefs {
     public static final String R2_MAX = "r2_max";
     public static final String R2_SAFETY = "r2_safety";
     public static final String R2_PRESS = "r2_press";
-    /** Skill Bunker di game harus DITAHAN (tulisan "Hold"), jadi ketukan Q dibuat panjang. */
-    public static final int D_R2_PRESS = 1000;
+    /** Q harus DIKETUK (bukan ditahan): menahan Q di game justru MENGHAPUS bunker. */
+    public static final int D_R2_PRESS = 60;
+    public static final int MAX_R2_PRESS = 300;
     public static final String D_R2_TEXT = "enter bunker|exit bunker";
     public static final int D_R2_ABSENT = 1000;
     public static final int D_R2_COOLDOWN = 3000;
@@ -261,7 +262,7 @@ public final class Prefs {
 
     private static void migrate(SharedPreferences sp) {
         int ver = sp.getInt(VER, 1);
-        if (ver >= 6) return;
+        if (ver >= 7) return;
         SharedPreferences.Editor e = sp.edit();
         if (ver < 2) {
             e.putInt(SCAN_MS, D_SCAN_MS).putInt(R2_ABSENT, D_R2_ABSENT).putInt(R2_COOLDOWN, D_R2_COOLDOWN);
@@ -273,8 +274,8 @@ public final class Prefs {
         e.remove("r1_on").remove("r2_on").remove("auto_on");
         // versi 5: aturan 1 mengetuk DI SAMPING tulisan supaya bekas ketukan tidak menutupi tulisannya
         if (sp.getInt(R1_TARGET, T_TEXT) == T_TEXT) e.putInt(R1_TARGET, T_BESIDE);
-        // versi 6: skill Bunker harus ditahan -> ketukan Q yang terlalu pendek diperpanjang
-        if (ver < 6 && sp.getInt(R2_PRESS, 60) < 500) e.putInt(R2_PRESS, D_R2_PRESS);
-        e.putInt(VER, 6).commit();
+        // versi 7: Q hanya diketuk singkat (menahan Q menghapus bunker); batalkan nilai panjang dari v14.4
+        if (sp.getInt(R2_PRESS, D_R2_PRESS) > MAX_R2_PRESS) e.putInt(R2_PRESS, D_R2_PRESS);
+        e.putInt(VER, 7).commit();
     }
 }

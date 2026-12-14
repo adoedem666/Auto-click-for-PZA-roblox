@@ -64,6 +64,7 @@ public class CaptureService extends Service {
     private static final int THUMB_TOL = 12;            // beda kecerahan per kotak kecil = "berubah"
     private static final long DEATH_CHECK_MS = 1200;    // cek tulisan "mati" paling sering tiap 1,2 dtk
     private static final long IDLE_SCAN_MS = 250;       // tidak ada yang berubah: periksa lebih jarang
+    private static final long RED_OCR_MS = 333;         // tombol merah (di dalam bunker): baca tulisan maks 3x / dtk
 
     public static volatile CaptureService instance;
 
@@ -395,11 +396,16 @@ public class CaptureService extends Service {
         return r;
     }
 
-    /** Dari pxBuf (hasil readCrop): persen hijau + gambar mini (rata-rata kecerahan per kotak). */
+    private float lastGreenFrac, lastRedFrac;
+
+    /**
+     * Dari pxBuf (hasil readCrop): persen warna tombol (hijau + merah) + gambar mini (rata-rata kecerahan per kotak).
+     * Warna hanya menentukan PERLU DIBACA atau tidak; ada atau tidaknya bunker ditentukan dari tulisannya.
+     */
     private float scanPixels(int w, int h, byte[] thumbOut, int gw, int gh) {
         long[] sum = new long[gw * gh];
         int[] cnt = new int[gw * gh];
-        int total = 0, green = 0;
+        int total = 0, green = 0, red = 0;
         for (int y = 0; y < h; y += 2) {
             int row = y * w, cy = y * gh / h;
             for (int x = 0; x < w; x += 2) {
@@ -407,14 +413,17 @@ public class CaptureService extends Service {
                 int r = (p >> 16) & 0xFF, g = (p >> 8) & 0xFF, b = p & 0xFF;
                 total++;
                 // tombol prompt: hijau (Enter Bunker) atau merah (Exit Bunker)
-                if ((g >= 140 && g - r >= 60 && g - b >= 60) || (r >= 170 && g <= 80 && b <= 80)) green++;
+                if (g >= 140 && g - r >= 60 && g - b >= 60) green++;
+                else if (r >= 170 && g <= 80 && b <= 80) red++;
                 int k = cy * gw + x * gw / w;
                 sum[k] += (r * 77 + g * 150 + b * 29) >> 8;
                 cnt[k]++;
             }
         }
         for (int k = 0; k < gw * gh; k++) thumbOut[k] = (byte) (cnt[k] > 0 ? sum[k] / cnt[k] : 0);
-        return total == 0 ? 0f : (float) green / total;
+        lastGreenFrac = total == 0 ? 0f : (float) green / total;
+        lastRedFrac = total == 0 ? 0f : (float) red / total;
+        return lastGreenFrac + lastRedFrac;
     }
 
     private static boolean sameThumb(byte[] a, byte[] b) {
@@ -621,9 +630,13 @@ public class CaptureService extends Service {
                             int gw = Math.max(1, Math.min(32, cw / 8));
                             int gh = Math.max(1, Math.min(32, ch / 8));
                             byte[] thumb = new byte[gw * gh];
-                            float green = scanPixels(cw, ch, thumb, gw, gh);
-                            job.green = job.useGate && green >= GREEN_MIN;
-                            if (j == 0) State.info = job.useGate ? "hijau " + Math.round(green * 100) + "%" : "tanpa cek warna";
+                            float button = scanPixels(cw, ch, thumb, gw, gh);
+                            job.green = job.useGate && button >= GREEN_MIN;
+                            // hanya merah (Exit Bunker, Anda di dalam bunker): tidak ada yang perlu cepat
+                            boolean redOnly = job.green && lastGreenFrac < GREEN_MIN && lastRedFrac >= GREEN_MIN;
+                            if (j == 0) State.info = job.useGate
+                                    ? "hijau " + Math.round(lastGreenFrac * 100) + "%, merah " + Math.round(lastRedFrac * 100) + "%"
+                                    : "tanpa cek warna";
 
                             if (job.useGate && !job.green) {
                                 // tidak ada tombol hijau -> tidak ada prompt, OCR tidak perlu
@@ -640,6 +653,12 @@ public class CaptureService extends Service {
                             boolean stable = j == 0 ? (wA.hit >= 2 || wA.miss >= 2) : (wB.hit >= 2 || wB.miss >= 2);
                             if (job.has && stable && now0 - job.lastOcr < FORCE_OCR_MS && sameThumb(job.thumb, thumb)) {
                                 // area tidak berubah: pakai hasil OCR lama
+                                synchronized (this) { evaluate(j, share, r1Raw, r2Raw, now0); }
+                                shown.append(job.text);
+                                continue;
+                            }
+                            if (redOnly && job.has && job.text.length() > 0 && now0 - job.lastOcr < RED_OCR_MS) {
+                                // di dalam bunker: baca tulisan paling sering 3x / dtk, pakai hasil terakhir dulu
                                 synchronized (this) { evaluate(j, share, r1Raw, r2Raw, now0); }
                                 shown.append(job.text);
                                 continue;
@@ -849,7 +868,8 @@ public class CaptureService extends Service {
                             st = "ketuk Q lagi " + fmt(cd - (now - r2LastTap)) + " dtk";
                         } else {
                             List<int[]> qs = Prefs.points(sp, Prefs.R2P);
-                            int press = Math.max(1, sp.getInt(Prefs.R2_PRESS, Prefs.D_R2_PRESS));
+                            // singkat saja: menahan Q terlalu lama menghapus bunker
+                            int press = Math.max(1, Math.min(Prefs.MAX_R2_PRESS, sp.getInt(Prefs.R2_PRESS, Prefs.D_R2_PRESS)));
                             boolean ok = false;
                             for (int i = 0; i < qs.size(); i++) {
                                 if (ts != null && ts.tap(qs.get(i)[0], qs.get(i)[1], press)) ok = true;
