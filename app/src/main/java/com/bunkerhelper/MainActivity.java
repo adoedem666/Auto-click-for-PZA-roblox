@@ -229,7 +229,7 @@ public class MainActivity extends Activity {
         stepper(s4, "Dianggap hilang setelah", Prefs.R2_ABSENT, Prefs.D_R2_ABSENT,
                 new int[] { 300, 500, 750, 1000, 1500, 2000, 3000, 5000, 8000 }, "ms");
         stepper(s4, "Jeda sebelum ketuk lagi", Prefs.R2_COOLDOWN, Prefs.D_R2_COOLDOWN,
-                new int[] { 500, 1000, 1500, 2000, 3000, 5000, 8000, 10000 }, "ms");
+                new int[] { 100, 200, 300, 500, 750, 1000, 1500, 2000, 3000, 5000, 8000, 10000 }, "ms");
         stepper(s4, "Maks ketuk sampai terlihat lagi", Prefs.R2_MAX, Prefs.D_R2_MAX,
                 new int[] { 0, 1, 2, 3, 5, 10, 20, 50 }, "kali");
         toggle(s4, "Pengaman", "Baru boleh mengetuk setelah tulisan pernah terlihat sejak dinyalakan.",
@@ -245,10 +245,6 @@ public class MainActivity extends Activity {
         toggle(s5, "Aturan 2 memakai area 1", "Mati: aturan 2 punya kotak sendiri (Area baca 2).", Prefs.REG_SHARE, true);
         toggle(s5, "Cek warna tombol dulu", "Tidak ada tombol hijau / merah di kotak = tidak ada tulisan, tanpa membaca. Hemat baterai.",
                 Prefs.GATE_ON, true);
-        stepper(s5, "Abaikan bacaan setelah mengetuk", Prefs.BLIND_MS, Prefs.D_BLIND_MS,
-                new int[] { 0, 300, 500, 750, 1000, 1500, 2000, 3000 }, "ms");
-        hint(s5, "Sesaat setelah aturan 1 / 2 mengetuk, bekas ketukan bisa menutupi tulisan. "
-                + "Selama waktu ini hasil baca tidak dipakai.");
         stepper(s5, "Periksa layar setiap", Prefs.SCAN_MS, Prefs.D_SCAN_MS,
                 new int[] { 50, 100, 150, 200, 300, 500, 1000 }, "ms");
 

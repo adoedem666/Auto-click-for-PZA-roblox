@@ -10,8 +10,8 @@ android {
         applicationId "com.bunkerhelper"
         minSdk 26
         targetSdk 34
-        versionCode 20
-        versionName "14.6"
+        versionCode 21
+        versionName "14.7"
     }
 
     // Kunci tetap: setiap APK baru ditandatangani dengan kunci yang SAMA,

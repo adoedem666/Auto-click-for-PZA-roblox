@@ -232,9 +232,6 @@ public final class Prefs {
     public static final String REG_ON = "reg_on";           // false = seluruh layar
     public static final String REG_SHARE = "reg_share";     // aturan 2 memakai area 1
     public static final String GATE_ON = "gate_on";         // cek warna hijau dulu
-    /** Setelah aturan mengetuk, hasil baca layar diabaikan sebentar (bekas ketukan bisa menutupi tulisan). */
-    public static final String BLIND_MS = "blind_ms";
-    public static final int D_BLIND_MS = 1000;
     public static final String SCAN_MS = "scan_ms";
     public static final String ORIENT = "orient";           // 0 otomatis, 1 normal, 2 terbalik 180
     public static final int D_SCAN_MS = 100;

@@ -15,7 +15,6 @@ Aplikasi Android untuk game bunker di Roblox, versi Android dari Auto Key Presse
 
 - **Panel 4 kartu:** hijau = jalan, oranye = menunggu / jeda, abu-abu = mati. Ketuk kartu untuk nyala / mati (HP bergetar sedikit).
 - **Indikator kecil:** tombol **—** mengecilkan panel jadi bar titik-titik (Tap, Tahan, A1, A2) yang selalu di atas game. Ketuk bar untuk **menu cepat** (nyala / mati tiap fitur tanpa membuka panel).
-- **Abaikan bacaan sesaat setelah mengetuk:** bekas ketukan yang menutupi tulisan tidak dianggap "tulisan hilang".
 - **Hanya saat game aktif:** semua fitur jeda saat Anda pindah ke aplikasi lain, lalu lanjut sendiri saat kembali ke Roblox.
 - **Jeda saat karakter mati:** auto tap dan tahan berhenti sementara saat layar mati / spectating terlihat.
 - **Profil:** simpan beberapa pengaturan berbeda (titik, area, teks, waktu) dan pindah dengan cepat.

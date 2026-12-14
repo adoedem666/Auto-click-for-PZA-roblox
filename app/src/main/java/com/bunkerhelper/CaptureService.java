@@ -505,17 +505,8 @@ public class CaptureService extends Service {
         return null;
     }
 
-    /** Sampai kapan hasil baca diabaikan (setelah aturan mengetuk). */
-    private volatile long blindUntil = 0;
-
     private void evaluate(int j, boolean share, String r1Raw, String r2Raw, long now) {
         Job job = jobs[j];
-        if (now < blindUntil) {
-            // baru saja mengetuk: bekas ketukan bisa menutupi tulisan, jadi hasil ini tidak dipercaya
-            if (j == 0) wA.lastOk = now;
-            if ((share ? 0 : 1) == j) wB.lastOk = now;
-            return;
-        }
         if (j == 0) {
             String m = matchedPart(job.text, r1Raw);
             boolean seen = job.hit != null || m != null;
@@ -779,10 +770,7 @@ public class CaptureService extends Service {
                         matched = wA.matched;
                     }
                     target = sp.getInt(Prefs.R1_TARGET, Prefs.T_BESIDE);
-                    int blind = Math.max(0, sp.getInt(Prefs.BLIND_MS, Prefs.D_BLIND_MS));
-                    if (now < blindUntil) {
-                        st = "baru diketuk, tunggu " + fmt(blindUntil - now) + " dtk";
-                    } else if (!fresh) {
+                    if (!fresh) {
                         st = "menunggu hasil baca layar";
                     } else {
                         if (missN >= 2) { waitGone = false; announced = false; }
@@ -813,7 +801,6 @@ public class CaptureService extends Service {
                             }
                             if (ok) State.inc(State.F_R1);
                             didWork = true;
-                            if (!pts.isEmpty()) blindUntil = State.now() + blind;
                             if (!announced) {
                                 announced = true;
                                 State.log("Aturan 1: \"" + (matched.isEmpty() ? "tulisan" : matched) + "\" terlihat, "
@@ -842,9 +829,7 @@ public class CaptureService extends Service {
                         seen = wB.hit > 0;
                         lastSeen = wB.lastSeen;
                     }
-                    if (now < blindUntil) {
-                        st = "baru diketuk, tunggu " + fmt(blindUntil - now) + " dtk";
-                    } else if (!fresh) {
+                    if (!fresh) {
                         st = "menunggu hasil baca layar";
                     } else if (seen) {
                         if (r2Taps > 0) State.log("Aturan 2: tulisan terlihat lagi, siap lagi");
@@ -861,7 +846,7 @@ public class CaptureService extends Service {
                             State.log("Aturan 2: sudah " + r2Taps + "x ketuk, berhenti sampai tulisan terlihat lagi");
                         }
                     } else {
-                        long absent = now - Math.max(Math.max(lastSeen, r2StartAt), blindUntil);
+                        long absent = now - Math.max(lastSeen, r2StartAt);
                         if (absent < need) {
                             st = "hilang " + fmt(absent) + " dtk...";
                         } else if (now - r2LastTap < cd) {
@@ -877,7 +862,6 @@ public class CaptureService extends Service {
                             }
                             if (ok) State.inc(State.F_R2);
                             didWork = true;
-                            if (!qs.isEmpty()) blindUntil = State.now() + Math.max(0, sp.getInt(Prefs.BLIND_MS, Prefs.D_BLIND_MS));
                             r2Taps++;
                             r2LastTap = State.now();
                             State.log("Aturan 2: tulisan hilang " + fmt(absent) + " dtk, ketuk Q (" + r2Taps + (max > 0 ? "/" + max : "") + ")"
