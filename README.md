@@ -64,6 +64,7 @@ Pengaturan lengkap setiap fitur (teks, jeda, mode, profil, area 2, dll) ada di a
 - Jangan letakkan panel atau bar indikator di atas tombol yang harus diketuk.
 - Ada titik / lingkaran putih di tempat ketukan? Matikan **Tampilkan ketukan** dan **Lokasi penunjuk** di Opsi pengembang.
 - Layar HP harus menyala dan Roblox harus terbuka di depan.
-- **Tahan:** Android melepas jari otomatis setiap kali Anda sendiri menyentuh layar; aplikasi langsung menahannya lagi.
+- **Tahan:** saat Anda sendiri menyentuh layar (termasuk panel), jari tahan dilepas dulu dan baru ditahan lagi 2 detik setelah Anda berhenti menyentuh, supaya sentuhan Anda (dan tombol panel) tetap bisa dipakai.
+- **Aturan 2:** skill Bunker harus **ditahan** (tulisan "Hold" di tombol Q), jadi Q ditahan 1 detik (bisa diubah di aplikasi: Aturan 2 > Lama menahan Q).
 - Kalau tulisan tidak terbaca: buka aplikasi, lalu **Lanjutan > Yang dilihat aplikasi**. Gambar tombolnya harus terlihat tegak.
 - Sebagian game melarang auto clicker. Gunakan dengan risiko sendiri.

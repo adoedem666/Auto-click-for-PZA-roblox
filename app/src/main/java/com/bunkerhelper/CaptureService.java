@@ -40,7 +40,7 @@ import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Layanan latar depan: merekam layar, cek warna hijau (cepat), baca teks (OCR ML Kit),
+ * Layanan latar depan: merekam layar, cek warna tombol hijau / merah (cepat), baca teks (OCR ML Kit),
  * lalu menjalankan aturan 1 (tulisan muncul) dan aturan 2 (tulisan hilang).
  *
  * Hemat baterai:
@@ -406,7 +406,8 @@ public class CaptureService extends Service {
                 int p = pxBuf[row + x];
                 int r = (p >> 16) & 0xFF, g = (p >> 8) & 0xFF, b = p & 0xFF;
                 total++;
-                if (g >= 140 && g - r >= 60 && g - b >= 60) green++;
+                // tombol prompt: hijau (Enter Bunker) atau merah (Exit Bunker)
+                if ((g >= 140 && g - r >= 60 && g - b >= 60) || (r >= 170 && g <= 80 && b <= 80)) green++;
                 int k = cy * gw + x * gw / w;
                 sum[k] += (r * 77 + g * 150 + b * 29) >> 8;
                 cnt[k]++;
@@ -512,7 +513,8 @@ public class CaptureService extends Service {
             wA.apply(seen, m != null ? m : "", job.hit != null ? job.hit : job.center, job.hitLeft, now);
         }
         if ((share ? 0 : 1) == j) {
-            boolean seen = (job.useGate && job.green) || matchedPart(job.text, r2Raw) != null;
+            // hanya tulisan yang dipercaya (zombie hijau / api merah di area tidak dihitung sebagai bunker)
+            boolean seen = matchedPart(job.text, r2Raw) != null;
             wB.apply(seen, "", null, null, now);
         }
     }
@@ -847,7 +849,7 @@ public class CaptureService extends Service {
                             st = "ketuk Q lagi " + fmt(cd - (now - r2LastTap)) + " dtk";
                         } else {
                             List<int[]> qs = Prefs.points(sp, Prefs.R2P);
-                            int press = Math.max(1, sp.getInt(Prefs.R2_PRESS, 60));
+                            int press = Math.max(1, sp.getInt(Prefs.R2_PRESS, Prefs.D_R2_PRESS));
                             boolean ok = false;
                             for (int i = 0; i < qs.size(); i++) {
                                 if (ts != null && ts.tap(qs.get(i)[0], qs.get(i)[1], press)) ok = true;

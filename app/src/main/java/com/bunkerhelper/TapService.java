@@ -195,6 +195,9 @@ public class TapService extends AccessibilityService {
     }
 
     private final LinkedBlockingQueue<TapReq> tapQ = new LinkedBlockingQueue<>();
+    /** Anda menyentuh layar: jari tahan dilepas dulu sampai waktu ini, supaya sentuhan Anda tidak terpotong. */
+    private volatile long holdBackoffUntil = 0;
+    private static final long HOLD_BACKOFF_MS = 2000;
     /** Titik yang sedang ingin ditahan (null = tidak ada). */
     private volatile int[][] holdWant = null;
 
@@ -266,6 +269,7 @@ public class TapService extends AccessibilityService {
         while (alive) {
             try {
                 int[][] want = holdWant;
+                if (want != null && State.now() < holdBackoffUntil) want = null; // beri jalan untuk sentuhan Anda
                 if (want != null && want.length > maxStrokes - 1) want = Arrays.copyOf(want, maxStrokes - 1);
                 if (cont != null && !samePts(want, contPts)) {
                     // lepas jari yang sedang menahan
@@ -338,7 +342,11 @@ public class TapService extends AccessibilityService {
                         }
                         t.finish(ok);
                     }
-                    if (holdN > 0) Thread.sleep(80);
+                    if (holdN > 0 && r == 0) {
+                        // tahanan terpotong = Anda sedang menyentuh layar. Jangan langsung ditahan lagi:
+                        // itu akan memotong sentuhan Anda (termasuk tombol panel).
+                        holdBackoffUntil = State.now() + HOLD_BACKOFF_MS;
+                    }
                 }
             } catch (InterruptedException e) {
                 break;
@@ -389,7 +397,8 @@ public class TapService extends AccessibilityService {
                         State.setStatus(State.F_HOLD, "jeda (karakter mati)");
                     } else {
                         want = hp.toArray(new int[0][]);
-                        State.setStatus(State.F_HOLD, "menahan " + hp.size() + " titik");
+                        State.setStatus(State.F_HOLD, State.now() < holdBackoffUntil
+                                ? "dilepas sebentar (layar disentuh)" : "menahan " + hp.size() + " titik");
                     }
                 }
                 holdWant = want;

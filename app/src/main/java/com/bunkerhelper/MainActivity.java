@@ -195,8 +195,9 @@ public class MainActivity extends Activity {
         // ---------------------------------------------------------- tahan
         LinearLayout s2 = section(root, "Tahan", "Jari ditahan di titik H");
         hint(s2, "Menahan titik H1..H3 terus sampai dimatikan (misalnya tombol jalan). Saat game tidak aktif atau "
-                + "karakter mati, jari dilepas dulu lalu ditahan lagi.\n\nCatatan Android: setiap kali Anda sendiri "
-                + "menyentuh layar, tahanan bisa terlepas sebentar; aplikasi langsung menahannya lagi.");
+                + "karakter mati, jari dilepas dulu lalu ditahan lagi.\n\nSaat Anda sendiri menyentuh layar "
+                + "(termasuk panel), tahanan dilepas dulu dan baru ditahan lagi 2 detik setelah Anda berhenti menyentuh, "
+                + "supaya sentuhan Anda tidak terpotong."); 
 
         // ---------------------------------------------------------- aturan 1
         LinearLayout s3 = section(root, "Aturan 1", "Ketuk saat tulisan muncul");
@@ -233,14 +234,17 @@ public class MainActivity extends Activity {
                 new int[] { 1, 2, 3, 4, 5, 8, 10, 20 }, "kali");
         toggle(s4, "Pengaman", "Baru boleh mengetuk setelah tulisan pernah terlihat sejak dinyalakan.",
                 Prefs.R2_SAFETY, false);
-        stepper(s4, "Lama jari menekan", Prefs.R2_PRESS, 60, new int[] { 15, 25, 40, 60, 100, 150, 250 }, "ms");
+        stepper(s4, "Lama menahan Q", Prefs.R2_PRESS, Prefs.D_R2_PRESS,
+                new int[] { 60, 100, 250, 500, 750, 1000, 1250, 1500, 2000, 2500, 3000 }, "ms");
+        hint(s4, "Skill Bunker di game harus DITAHAN (tulisan \"Hold\" di tombol Q). Kalau bunker tidak terpasang, "
+                + "naikkan nilai ini.");
         hint(s4, "Titik Q (tombol skill Bunker) diatur di panel. Kalau ada beberapa titik Q, diketuk berurutan.");
 
         // ---------------------------------------------------------- area & baca layar
         LinearLayout s5 = section(root, "Area dan baca layar", "Kotak kuning, cek hijau, kecepatan");
         toggle(s5, "Hanya baca area pilihan", "Kotak kuning. Mati: seluruh layar dibaca (lebih berat).", Prefs.REG_ON, true);
         toggle(s5, "Aturan 2 memakai area 1", "Mati: aturan 2 punya kotak sendiri (Area baca 2).", Prefs.REG_SHARE, true);
-        toggle(s5, "Cek warna hijau dulu", "Tidak ada tombol hijau = tidak ada tulisan, tanpa membaca. Hemat baterai.",
+        toggle(s5, "Cek warna tombol dulu", "Tidak ada tombol hijau / merah di kotak = tidak ada tulisan, tanpa membaca. Hemat baterai.",
                 Prefs.GATE_ON, true);
         stepper(s5, "Abaikan bacaan setelah mengetuk", Prefs.BLIND_MS, Prefs.D_BLIND_MS,
                 new int[] { 0, 300, 500, 750, 1000, 1500, 2000, 3000 }, "ms");
