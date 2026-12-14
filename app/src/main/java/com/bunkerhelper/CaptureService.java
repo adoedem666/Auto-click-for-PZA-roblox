@@ -834,7 +834,7 @@ public class CaptureService extends Service {
                     String st;
                     int need = sp.getInt(Prefs.R2_ABSENT, Prefs.D_R2_ABSENT);
                     int cd = sp.getInt(Prefs.R2_COOLDOWN, Prefs.D_R2_COOLDOWN);
-                    int max = Math.max(1, sp.getInt(Prefs.R2_MAX, Prefs.D_R2_MAX));
+                    int max = Math.max(0, sp.getInt(Prefs.R2_MAX, Prefs.D_R2_MAX)); // 0 = tanpa batas
                     boolean fresh, seen;
                     long lastSeen;
                     synchronized (this) {
@@ -854,7 +854,7 @@ public class CaptureService extends Service {
                         st = "aman (bunker terlihat)";
                     } else if (!armed) {
                         st = "pengaman: tunggu bunker terlihat sekali";
-                    } else if (r2Taps >= max) {
+                    } else if (max > 0 && r2Taps >= max) {
                         st = r2Taps + "x ketuk Q, berhenti sampai terlihat lagi";
                         if (!limitLogged) {
                             limitLogged = true;
@@ -880,7 +880,7 @@ public class CaptureService extends Service {
                             if (!qs.isEmpty()) blindUntil = State.now() + Math.max(0, sp.getInt(Prefs.BLIND_MS, Prefs.D_BLIND_MS));
                             r2Taps++;
                             r2LastTap = State.now();
-                            State.log("Aturan 2: tulisan hilang " + fmt(absent) + " dtk, ketuk Q (" + r2Taps + "/" + max + ")"
+                            State.log("Aturan 2: tulisan hilang " + fmt(absent) + " dtk, ketuk Q (" + r2Taps + (max > 0 ? "/" + max : "") + ")"
                                     + (ok ? "" : " - gagal mengetuk"));
                             st = "HILANG - ketuk Q";
                         }

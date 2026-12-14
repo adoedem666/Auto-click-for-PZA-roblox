@@ -9,7 +9,7 @@ Aplikasi Android untuk game bunker di Roblox, versi Android dari Auto Key Presse
 | **Auto tap** | Mengetuk titik **A1..A5** berulang. Bergantian (A1, lalu A2, ...) atau bersamaan. Jeda, lama tekan, dan batas jumlah ketukan bisa diatur. |
 | **Tahan** | Menahan jari di titik **H1..H3** terus (misalnya tombol jalan). Bisa jalan bersamaan dengan auto tap dan aturan. |
 | **Aturan 1** | Saat tulisan (mis. "Enter Bunker") **muncul**: ketuk **di samping tulisan** (bawaan, supaya bekas ketukan tidak menutupi tulisannya), di tengah tulisan, atau di titik **T1..T3**. Sekali per kemunculan atau berulang. Bisa dipastikan dulu (2x terbaca) supaya tidak salah ketuk. |
-| **Aturan 2** | Saat tulisan (mis. "Enter/Exit Bunker") **hilang** cukup lama: ketuk titik **Q** (tombol skill Bunker). Ada jeda antar ketukan, batas ketukan sampai tulisan terlihat lagi (hemat gems), dan pengaman opsional. |
+| **Aturan 2** | Saat tulisan (mis. "Enter/Exit Bunker") **hilang** cukup lama: ketuk titik **Q** (tombol skill Bunker). Q diketuk terus (dengan jeda) sampai tulisannya terlihat lagi, jadi tetap jalan setelah mati / respawn. Batas ketukan dan pengaman bisa diatur kalau perlu. |
 
 **Juga ada:**
 

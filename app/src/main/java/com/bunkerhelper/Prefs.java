@@ -222,7 +222,7 @@ public final class Prefs {
     public static final String D_R2_TEXT = "enter bunker|exit bunker";
     public static final int D_R2_ABSENT = 1000;
     public static final int D_R2_COOLDOWN = 3000;
-    public static final int D_R2_MAX = 2;
+    public static final int D_R2_MAX = 0;   // 0 = tanpa batas (Q gratis, jadi terus diketuk sampai bunker ada)
 
     // ------------------------------------------------------------------ area baca & OCR
     /** Area 1 memakai kunci lama "reg_*", area 2 memakai "reg2_*". */
@@ -262,7 +262,7 @@ public final class Prefs {
 
     private static void migrate(SharedPreferences sp) {
         int ver = sp.getInt(VER, 1);
-        if (ver >= 7) return;
+        if (ver >= 8) return;
         SharedPreferences.Editor e = sp.edit();
         if (ver < 2) {
             e.putInt(SCAN_MS, D_SCAN_MS).putInt(R2_ABSENT, D_R2_ABSENT).putInt(R2_COOLDOWN, D_R2_COOLDOWN);
@@ -276,6 +276,8 @@ public final class Prefs {
         if (sp.getInt(R1_TARGET, T_TEXT) == T_TEXT) e.putInt(R1_TARGET, T_BESIDE);
         // versi 7: Q hanya diketuk singkat (menahan Q menghapus bunker); batalkan nilai panjang dari v14.4
         if (sp.getInt(R2_PRESS, D_R2_PRESS) > MAX_R2_PRESS) e.putInt(R2_PRESS, D_R2_PRESS);
-        e.putInt(VER, 7).commit();
+        // versi 8: batas ketuk Q dihapus (bawaan lama 2 bisa macet setelah mati / respawn)
+        if (ver < 8 && sp.getInt(R2_MAX, 2) == 2) e.putInt(R2_MAX, D_R2_MAX);
+        e.putInt(VER, 8).commit();
     }
 }

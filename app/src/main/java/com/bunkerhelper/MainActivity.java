@@ -231,7 +231,7 @@ public class MainActivity extends Activity {
         stepper(s4, "Jeda sebelum ketuk lagi", Prefs.R2_COOLDOWN, Prefs.D_R2_COOLDOWN,
                 new int[] { 500, 1000, 1500, 2000, 3000, 5000, 8000, 10000 }, "ms");
         stepper(s4, "Maks ketuk sampai terlihat lagi", Prefs.R2_MAX, Prefs.D_R2_MAX,
-                new int[] { 1, 2, 3, 4, 5, 8, 10, 20 }, "kali");
+                new int[] { 0, 1, 2, 3, 5, 10, 20, 50 }, "kali");
         toggle(s4, "Pengaman", "Baru boleh mengetuk setelah tulisan pernah terlihat sejak dinyalakan.",
                 Prefs.R2_SAFETY, false);
         stepper(s4, "Lama jari menekan Q", Prefs.R2_PRESS, Prefs.D_R2_PRESS,
@@ -378,7 +378,7 @@ public class MainActivity extends Activity {
 
     private static String fmtVal(int v, String unit) {
         if ("ms".equals(unit)) return v + " ms";
-        if ("kali".equals(unit) && v == 0) return "terus";
+        if ("kali".equals(unit) && v == 0) return "tanpa batas";
         return v + " " + unit;
     }
 
