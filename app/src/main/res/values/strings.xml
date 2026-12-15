@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Bunker Helper</string>
-    <string name="a11y_label">Bunker Helper (ketuk otomatis)</string>
-    <string name="a11y_desc">Dipakai untuk mengetuk / menahan layar secara otomatis (auto tap, tahan, tombol Enter Bunker, tombol bunker), menampilkan panel melayang, dan mengenali aplikasi yang sedang di depan (supaya fitur jeda saat Anda keluar dari game). Aplikasi ini tidak membaca isi aplikasi lain lewat Aksesibilitas.</string>
+    <string name="app_name">PZAautomation</string>
+    <string name="a11y_label">PZAautomation (ketuk otomatis)</string>
+    <string name="a11y_desc">Dipakai untuk mengetuk dan menahan layar secara otomatis (Auto hold dan tombol Enter Bunker) dan menampilkan panel melayang. Aplikasi ini tidak membaca isi aplikasi lain lewat Aksesibilitas.</string>
 </resources>

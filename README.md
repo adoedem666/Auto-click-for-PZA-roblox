@@ -1,69 +1,35 @@
-# Bunker Helper (Android)
+# PZAautomation (Android / LDPlayer 9)
 
-Aplikasi Android untuk game bunker di Roblox, versi Android dari Auto Key Presser (Windows). Semua dipakai **dari dalam game** lewat panel melayang.
+Two things, nothing else. Both run on their own; you don't touch LDPlayer while they run, and your PC keyboard and mouse aren't used. No root.
 
-**4 fitur, masing-masing nyala / mati sendiri:**
-
-| Fitur | Yang dilakukan |
+| Feature | What it does |
 |---|---|
-| **Auto tap** | Mengetuk titik **A1..A5** berulang. Bergantian (A1, lalu A2, ...) atau bersamaan. Jeda, lama tekan, dan batas jumlah ketukan bisa diatur. |
-| **Tahan** | Menahan jari di titik **H1..H3** terus (misalnya tombol jalan). Bisa jalan bersamaan dengan auto tap dan aturan. |
-| **Aturan 1** | Saat tulisan (mis. "Enter Bunker") **muncul**: ketuk **di samping tulisan** (bawaan, supaya bekas ketukan tidak menutupi tulisannya), di tengah tulisan, atau di titik **T1..T3**. Sekali per kemunculan atau berulang. Bisa dipastikan dulu (2x terbaca) supaya tidak salah ketuk. |
-| **Aturan 2** | Saat tulisan (mis. "Enter/Exit Bunker") **hilang** cukup lama: ketuk titik **Q** (tombol skill Bunker). Q diketuk terus (dengan jeda) sampai tulisannya terlihat lagi, jadi tetap jalan setelah mati / respawn. Batas ketukan dan pengaman bisa diatur kalau perlu. |
+| **Auto hold** | Keeps a finger pressed on points **H1..H5**, like a real finger held down. Use 0 to 5 points (0 = not used). Option: keep holding inside the bunker, or let go when the red Exit Bunker button is visible. |
+| **Auto Enter Bunker** | Watches a yellow box where the Enter Bunker button appears. When the box turns **bright green** (the button), it taps the middle of the green. While it stays green, it taps again. Zombies (dull green) don't count. |
 
-**Juga ada:**
+Tapping and holding share one gesture engine, so the hold doesn't let go when Enter Bunker is tapped.
 
-- **Panel 4 kartu:** hijau = jalan, oranye = menunggu / jeda, abu-abu = mati. Ketuk kartu untuk nyala / mati (HP bergetar sedikit).
-- **Indikator kecil:** tombol **—** mengecilkan panel jadi bar titik-titik (Tap, Tahan, A1, A2) yang selalu di atas game. Ketuk bar untuk **menu cepat** (nyala / mati tiap fitur tanpa membuka panel).
-- **Hanya saat game aktif:** semua fitur jeda saat Anda pindah ke aplikasi lain, lalu lanjut sendiri saat kembali ke Roblox.
-- **Jeda saat karakter mati:** auto tap dan tahan berhenti sementara saat layar mati / spectating terlihat.
-- **Profil:** simpan beberapa pengaturan berbeda (titik, area, teks, waktu) dan pindah dengan cepat.
-- **Catatan kejadian:** apa yang diketuk, kapan, dan kenapa (di panel: Lainnya, dan di aplikasi).
+## Settings (easy to change)
 
-**Hemat baterai:** hanya area pilihan (kotak kuning) yang dibaca, OCR dilewati kalau tidak ada tombol hijau atau area tidak berubah, dan layar tidak dibaca saat game tidak aktif.
+On the floating panel, with **− / +** (saved instantly):
 
----
+- **Lama tap** (tap length): default **120 ms**, so the tap registers even when FPS drops.
+- **Ulang tiap** (retry): default **300 ms** while the button is still green. A retry only happens after 2 fresh green screenshots since the last tap, so an old image can't make it tap the red Exit button.
 
-## 1. Membuat APK lewat GitHub
+In the app: check interval (default 80 ms), green threshold (default 10% of the box), flipped image, and hold inside the bunker.
 
-1. Tab **Actions**: build berjalan otomatis setiap ada perubahan, sekitar 1–6 menit.
-2. Kalau centang hijau: unduh **BunkerHelper-apk** di bagian Artifacts, ekstrak, lalu kirim `app-debug.apk` ke HP.
-3. Kalau gagal dengan error **429 Too Many Requests**: klik **Re-run all jobs**. Kalau errornya lain, kirim log-nya ke Claude.
+## Setup
 
-> Mulai versi 12, semua APK ditandatangani dengan kunci tetap (`app/debug.keystore`), jadi versi baru bisa langsung dipasang menimpa versi lama dan pengaturan tidak hilang.
-> Pindah dari versi 11 atau lebih lama: hapus dulu aplikasi lama (kuncinya masih berbeda).
->
-> Kunci ini hanya kunci debug dan ikut tersimpan di repo publik. Jangan pakai kunci yang sama untuk aplikasi yang diterbitkan di Play Store.
+1. Install the APK. The package name is new (`com.pzaautomation`), so the old **Bunker Helper** app is a separate app: uninstall it.
+2. Open PZAautomation and turn on the accessibility service **"PZAautomation (ketuk otomatis)"**.
+3. Tap **Tampilkan panel di atas game** and open Roblox.
+4. On the panel, tap **Atur posisi**: use − / + titik for the number of hold points, drag **H1..H5** where they should be held, and move or resize the **yellow box** over where the Enter Bunker button appears (a bit bigger than the button is fine). Tap **Selesai**.
+5. Tap the **Auto hold** and **Enter Bunker** cards to turn them on. The first time Enter Bunker is turned on, Android asks for screen capture once per session: allow it.
 
-## 2. Persiapan (sekali saja)
+Card colours: green = running, orange = waiting, grey = off. **—** shrinks the panel to a small dot bar (tap it to open again, drag to move). **✕** stops everything.
 
-Buka aplikasi **Bunker Helper**. Bagian **Persiapan** menunjukkan ✓ / ✗ untuk setiap langkah:
+The app's **Cek kotak** section shows what the box sees (green % / red %) for checking the box position.
 
-1. **Aksesibilitas:** tekan *Buka Aksesibilitas*, lalu nyalakan **Bunker Helper (ketuk otomatis)**.
-   Kalau tidak bisa (abu-abu / "setelan terbatas"): tekan *Izinkan setelan terbatas*, lalu titik tiga di kanan atas, pilih **Izinkan setelan terbatas**, lalu coba lagi.
-2. **Notifikasi:** izinkan, supaya ada tombol *Tampilkan panel* dan *Stop semua* di notifikasi.
-3. **Tombol cepat:** tekan *Tambah tombol cepat ke panel notifikasi* (Android 13+), atau tambahkan manual lewat edit panel notifikasi.
+## Build
 
-## 3. Bermain
-
-1. Buka Roblox.
-2. Tarik layar dari atas, lalu ketuk **Bunker Helper**. Panel muncul di atas game.
-3. Pertama kali saja: ketuk **Atur titik & area** (panel disembunyikan, muncul toolbar kecil di atas):
-   - **kotak kuning (Area 1):** tutupi tombol hijau Enter/Exit Bunker (tarik sudut kanan-bawah untuk mengubah ukuran),
-   - **A biru:** tempat auto tap, **H ungu:** tempat yang ditahan, **Q merah:** tombol skill Bunker, **T hijau:** hanya kalau Aturan 1 diatur untuk mengetuk titik,
-   - butuh lebih banyak titik? Di toolbar pilih A / H / T / Q, lalu **+** / **−**,
-   - lalu tekan **Selesai**.
-4. Ketuk kartu fitur yang mau dinyalakan. Aturan 1 / 2 meminta izin rekam layar di atas game: pilih **Seluruh layar**.
-5. Tombol **—** mengecilkan panel menjadi bar indikator. Ketuk bar untuk menu cepat (di sana juga ada tombol **Panel**), atau tahan dan geser untuk memindahkannya. Tombol **✕** menghentikan semuanya dan menutup panel.
-
-Pengaturan lengkap setiap fitur (teks, jeda, mode, profil, area 2, dll) ada di aplikasi.
-
-## Catatan
-
-- Jangan letakkan panel atau bar indikator di atas tombol yang harus diketuk.
-- Ada titik / lingkaran putih di tempat ketukan? Matikan **Tampilkan ketukan** dan **Lokasi penunjuk** di Opsi pengembang.
-- Layar HP harus menyala dan Roblox harus terbuka di depan.
-- **Tahan:** saat Anda sendiri menyentuh layar (termasuk panel), jari tahan dilepas dulu dan baru ditahan lagi 2 detik setelah Anda berhenti menyentuh, supaya sentuhan Anda (dan tombol panel) tetap bisa dipakai.
-- **Aturan 2:** Q hanya **diketuk** singkat (maks 300 ms), karena menahan Q di game menghapus bunker. Tombol merah "Exit Bunker" (di dalam bunker) juga dibaca, jadi bunker tidak dianggap hilang saat Anda di dalamnya.
-- Kalau tulisan tidak terbaca: buka aplikasi, lalu **Lanjutan > Yang dilihat aplikasi**. Gambar tombolnya harus terlihat tegak.
-- Sebagian game melarang auto clicker. Gunakan dengan risiko sendiri.
+GitHub Actions builds the APK on every push (artifact **PZAautomation-apk**). Locally: `gradle assembleDebug` (Java 17, Android SDK 35).

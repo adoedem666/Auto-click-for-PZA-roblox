@@ -1,14 +1,11 @@
-package com.bunkerhelper;
+package com.pzaautomation;
 
 import android.content.Context;
-import android.content.SharedPreferences;
 
 import java.io.PrintWriter;
 import java.io.StringWriter;
 
-/**
- * Mencatat error / crash supaya bisa dilihat di aplikasi (Lanjutan > Catatan error) dan dikirim untuk diperbaiki.
- */
+/** Mencatat error / crash supaya bisa disalin dari aplikasi dan dikirim untuk diperbaiki. */
 public final class CrashLog {
     private CrashLog() { }
 
@@ -25,8 +22,7 @@ public final class CrashLog {
         final Thread.UncaughtExceptionHandler prev = Thread.getDefaultUncaughtExceptionHandler();
         Thread.setDefaultUncaughtExceptionHandler((t, e) -> {
             try {
-                SharedPreferences sp = Prefs.app(app);
-                sp.edit()
+                Prefs.get(app).edit()
                         .putString(LAST_CRASH, "Thread: " + t.getName() + "\n" + trace(e))
                         .putLong(LAST_CRASH_AT, System.currentTimeMillis())
                         .commit();
@@ -35,15 +31,14 @@ public final class CrashLog {
         });
     }
 
-    /** Catat error yang tertangkap (aplikasi tetap jalan). */
     public static void note(Context c, String where, Throwable e) {
         try {
-            Prefs.app(c).edit().putString(LAST_ERROR, where + ": " + trace(e)).apply();
+            Prefs.get(c).edit().putString(LAST_ERROR, where + ": " + trace(e)).apply();
         } catch (Throwable ignored) { }
     }
 
     public static void clear(Context c) {
-        Prefs.app(c).edit().remove(LAST_CRASH).remove(LAST_CRASH_AT).remove(LAST_ERROR).apply();
+        Prefs.get(c).edit().remove(LAST_CRASH).remove(LAST_CRASH_AT).remove(LAST_ERROR).apply();
     }
 
     public static String trace(Throwable e) {

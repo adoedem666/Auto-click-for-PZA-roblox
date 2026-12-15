@@ -1,0 +1,85 @@
+package com.pzaautomation;
+
+import android.os.SystemClock;
+
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.List;
+import java.util.Locale;
+
+/** Status bersama antara layar aplikasi, panel melayang, dan layanan latar belakang. */
+public final class State {
+    private State() { }
+
+    /** Auto hold dinyalakan. */
+    public static volatile boolean holdOn = false;
+    /** Auto Enter Bunker dinyalakan. */
+    public static volatile boolean enterOn = false;
+
+    public static volatile String holdStatus = "";
+    public static volatile String enterStatus = "";
+    public static volatile int enterTaps = 0;
+
+    /** Rekam layar aktif. */
+    public static volatile boolean capturing = false;
+    /** Tombol merah Exit Bunker terlihat di kotak (= di dalam bunker). */
+    public static volatile boolean inside = false;
+    /** Persen hijau / merah terakhir di kotak (untuk dicek di aplikasi). */
+    public static volatile int greenPct = 0, redPct = 0;
+    /** Gambar kotak terakhir (untuk dicek di aplikasi). */
+    public static volatile android.graphics.Bitmap boxPreview = null;
+
+    public static void setHold(boolean on) {
+        if (holdOn == on) return;
+        holdOn = on;
+        holdStatus = "";
+        log("Auto hold " + (on ? "nyala" : "mati"));
+    }
+
+    public static void setEnter(boolean on) {
+        if (enterOn == on) return;
+        enterOn = on;
+        enterStatus = "";
+        if (on) enterTaps = 0;
+        log("Auto Enter Bunker " + (on ? "nyala" : "mati"));
+    }
+
+    public static void stopAll() {
+        setHold(false);
+        setEnter(false);
+    }
+
+    public static long now() { return SystemClock.uptimeMillis(); }
+
+    // ------------------------------------------------------------------ catatan
+    private static final List<String> LOG = new ArrayList<>();
+    private static final SimpleDateFormat TF = new SimpleDateFormat("HH:mm:ss", Locale.US);
+    public static volatile int logVersion = 0;
+
+    public static void log(String msg) {
+        synchronized (LOG) {
+            LOG.add(TF.format(new Date()) + "  " + msg);
+            while (LOG.size() > 200) LOG.remove(0);
+            logVersion++;
+        }
+    }
+
+    public static String logTail(int n) {
+        synchronized (LOG) {
+            StringBuilder sb = new StringBuilder();
+            for (int i = Math.max(0, LOG.size() - n); i < LOG.size(); i++) {
+                if (sb.length() > 0) sb.append('\n');
+                sb.append(LOG.get(i));
+            }
+            return sb.toString();
+        }
+    }
+
+    public static void clearLog() {
+        synchronized (LOG) {
+            LOG.clear();
+            logVersion++;
+        }
+    }
+}
