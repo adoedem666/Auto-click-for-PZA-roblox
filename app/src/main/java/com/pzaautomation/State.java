@@ -27,6 +27,11 @@ public final class State {
     public static volatile boolean inside = false;
     /** Persen hijau / merah terakhir di kotak (untuk dicek di aplikasi). */
     public static volatile int greenPct = 0, redPct = 0;
+    /** Kemiripan tombol di kotak dengan contoh Enter / Revive (-1 = tidak ada contoh / tidak ada tombol). */
+    public static volatile int matchEnter = -1, matchRevive = -1;
+    /** Tombol di kotak dianggap Enter Bunker (boleh diketuk). */
+    public static volatile boolean isEnter = false;
+
     /** Gambar kotak terakhir (untuk dicek di aplikasi). */
     public static volatile android.graphics.Bitmap boxPreview = null;
 

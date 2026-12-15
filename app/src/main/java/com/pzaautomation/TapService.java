@@ -307,6 +307,10 @@ public class TapService extends AccessibilityService {
             toast("Atur dulu kotak kuning di tempat tombol Enter Bunker muncul: \"Atur posisi\".");
             return;
         }
+        if (Prefs.decode(Prefs.get(this).getString(Prefs.REF_ENTER, null)) == null) {
+            toast("Simpan dulu contoh tombolnya: saat Enter Bunker terlihat di kotak kuning, tekan \"Simpan Enter\".");
+            return;
+        }
         if (!State.capturing) {
             // minta izin rekam layar di atas game, lalu Auto Enter Bunker menyala
             startActivity(new Intent(this, LaunchActivity.class)
@@ -316,6 +320,21 @@ public class TapService extends AccessibilityService {
         }
         State.setEnter(true);
         updatePanel();
+    }
+
+    /** Simpan contoh tombol yang sedang terlihat di kotak: 1 = Enter Bunker, 2 = Revive. */
+    private void saveSample(int which) {
+        if (Prefs.get(this).getInt(Prefs.BOX_W, 0) < 10) {
+            toast("Atur dulu kotak kuning: \"Atur posisi\".");
+            return;
+        }
+        CaptureService.sampleReq = which;
+        if (!State.capturing) {
+            // rekam layar belum jalan: minta izin dulu, contoh diambil begitu rekaman mulai
+            startActivity(new Intent(this, LaunchActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    .putExtra(LaunchActivity.EXTRA_CAPTURE, true));
+        }
     }
 
     // ================================================================== pembantu tampilan
@@ -595,6 +614,15 @@ public class TapService extends AccessibilityService {
         actions.addView(pos, weight(0));
         actions.addView(insideChip, weight(6));
         panel.addView(actions, fill(8));
+
+        LinearLayout samples = row();
+        TextView sEnter = chip("Simpan Enter", 11, BTN, Color.WHITE);
+        sEnter.setOnClickListener(v -> { haptic(v); saveSample(1); });
+        TextView sRevive = chip("Simpan Revive", 11, BTN, Color.WHITE);
+        sRevive.setOnClickListener(v -> { haptic(v); saveSample(2); });
+        samples.addView(sEnter, weight(0));
+        samples.addView(sRevive, weight(6));
+        panel.addView(samples, fill(6));
 
         lastLog = text(10, 0xFF8E8E8E, false);
         lastLog.setSingleLine(true);

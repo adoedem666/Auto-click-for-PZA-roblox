@@ -30,8 +30,9 @@ import java.nio.ByteBuffer;
 
 /**
  * Melihat kotak tempat tombol Enter Bunker muncul, lewat rekaman layar beresolusi kecil.
- * Tidak membaca tulisan: tombol dikenali dari warna HIJAU TERANG (zombie hijau kusam tidak terhitung).
- * Hijau terlihat -> ketuk tengah warna hijau. Masih hijau -> ketuk lagi setiap "Ulang tiap".
+ * Tidak membaca tulisan: tombol dikenali dari warna HIJAU TERANG (zombie hijau kusam tidak terhitung),
+ * lalu pola tulisan di dalamnya dibandingkan dengan contoh Enter Bunker / Revive yang disimpan pengguna.
+ * Enter Bunker terlihat -> ketuk bagian kiri tombol. Masih terlihat -> ketuk lagi setiap "Ulang tiap".
  * Merah terlihat (Exit Bunker) -> di dalam bunker.
  */
 public class CaptureService extends Service {
@@ -231,11 +232,19 @@ public class CaptureService extends Service {
 
     private int[] pxBuf = new int[0];
     private byte[] rowBuf = new byte[0];
+    private int[] colCnt = new int[0], rowCnt = new int[0];
     // hasil scan terakhir
     private int greenPct, redPct;
-    private float greenCx, greenCy;   // tengah warna hijau (koordinat rekaman)
+    private boolean featOk;                       // tombol hijau ditemukan dan polanya terbaca
+    private final byte[] feat = new byte[Prefs.GRID_W * Prefs.GRID_H];
+    private float tapCx, tapCy;                   // titik ketuk (koordinat rekaman)
 
-    /** Baca hanya kotak dari gambar rekaman: persen hijau, persen merah, dan tengah warna hijau. */
+    private static boolean isGreen(int r, int g, int b) {
+        // hijau terang tombol (zombie hijau kusam tidak masuk)
+        return g >= 140 && g - r >= 60 && g - b >= 60;
+    }
+
+    /** Baca hanya kotak dari gambar rekaman: persen hijau / merah, lalu bentuk tombol dan pola tulisannya. */
     private void scanBox(Image img, Rect c, boolean flip) {
         int w = img.getWidth(), h = img.getHeight();
         Image.Plane pl = img.getPlanes()[0];
@@ -244,8 +253,11 @@ public class CaptureService extends Service {
         int cw = c.width(), ch = c.height();
         if (pxBuf.length < cw * ch) pxBuf = new int[cw * ch];
         if (rowBuf.length < cw * ps) rowBuf = new byte[cw * ps];
+        if (colCnt.length < cw) colCnt = new int[cw];
+        if (rowCnt.length < ch) rowCnt = new int[ch];
+        java.util.Arrays.fill(colCnt, 0, cw, 0);
+        java.util.Arrays.fill(rowCnt, 0, ch, 0);
         int rx0 = flip ? w - c.right : c.left;
-        long sumX = 0, sumY = 0;
         int green = 0, red = 0;
         for (int y = 0; y < ch; y++) {
             int ry = flip ? h - 1 - (c.top + y) : c.top + y;
@@ -256,11 +268,10 @@ public class CaptureService extends Service {
                 int r = rowBuf[o] & 0xFF, g = rowBuf[o + 1] & 0xFF, b = rowBuf[o + 2] & 0xFF;
                 int x = flip ? cw - 1 - k : k;
                 pxBuf[y * cw + x] = 0xFF000000 | (r << 16) | (g << 8) | b;
-                if (g >= 140 && g - r >= 60 && g - b >= 60) {
-                    // hijau terang tombol Enter Bunker (zombie hijau kusam tidak masuk)
+                if (isGreen(r, g, b)) {
                     green++;
-                    sumX += x;
-                    sumY += y;
+                    colCnt[x]++;
+                    rowCnt[y]++;
                 } else if (r >= 170 && g <= 80 && b <= 80) {
                     red++; // merah tombol Exit Bunker
                 }
@@ -269,17 +280,106 @@ public class CaptureService extends Service {
         int total = Math.max(1, cw * ch);
         greenPct = green * 100 / total;
         redPct = red * 100 / total;
-        if (green > 0) {
-            greenCx = c.left + (float) sumX / green;
-            greenCy = c.top + (float) sumY / green;
+        featOk = green > 0 && buttonPattern(c, cw, ch);
+    }
+
+    /**
+     * Cari batas tombol hijau (kolom / baris yang cukup banyak hijaunya, jadi bintik hijau lain diabaikan),
+     * lalu bagi tombol jadi GRID_W x GRID_H kotak kecil: isi tiap kotak = bagian yang BUKAN hijau (tulisan).
+     * Karena mengikuti batas tombol, polanya sama walau kotak kuning digeser atau ukurannya beda.
+     */
+    private boolean buttonPattern(Rect c, int cw, int ch) {
+        int maxC = 0, maxR = 0;
+        for (int x = 0; x < cw; x++) maxC = Math.max(maxC, colCnt[x]);
+        for (int y = 0; y < ch; y++) maxR = Math.max(maxR, rowCnt[y]);
+        int tc = Math.max(1, maxC / 4), tr = Math.max(1, maxR / 4);
+        int x0 = 0, x1 = cw - 1, y0 = 0, y1 = ch - 1;
+        while (x0 < cw && colCnt[x0] < tc) x0++;
+        while (x1 > x0 && colCnt[x1] < tc) x1--;
+        while (y0 < ch && rowCnt[y0] < tr) y0++;
+        while (y1 > y0 && rowCnt[y1] < tr) y1--;
+        int bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+        if (x0 >= cw || y0 >= ch || bw < 12 || bh < 5) return false;
+
+        final int GW = Prefs.GRID_W, GH = Prefs.GRID_H;
+        int[] tot = new int[GW * GH], non = new int[GW * GH];
+        for (int y = y0; y <= y1; y++) {
+            int gy = (y - y0) * GH / bh;
+            for (int x = x0; x <= x1; x++) {
+                int gx = (x - x0) * GW / bw;
+                int p = pxBuf[y * cw + x];
+                int cell = gy * GW + gx;
+                tot[cell]++;
+                if (!isGreen((p >> 16) & 0xFF, (p >> 8) & 0xFF, p & 0xFF)) non[cell]++;
+            }
         }
+        for (int i = 0; i < feat.length; i++) {
+            feat[i] = (byte) (tot[i] == 0 ? 0 : Math.min(255, non[i] * 255 / tot[i]));
+        }
+        // ketuk bagian kiri tombol, bukan tengah: tanda sentuhan tidak menutupi tulisannya
+        tapCx = c.left + x0 + bw * 0.15f;
+        tapCy = c.top + y0 + bh / 2f;
+        return true;
+    }
+
+    // ------------------------------------------------------------------ simpan contoh
+
+    /** 1 = simpan contoh Enter Bunker, 2 = simpan contoh Revive. Dikerjakan oleh mesin utama. */
+    public static volatile int sampleReq = 0;
+
+    private void toastMain(String msg) {
+        main.post(() -> Toast.makeText(getApplicationContext(), msg, Toast.LENGTH_LONG).show());
+    }
+
+    private void takeSample(int which, SharedPreferences sp) throws InterruptedException {
+        String name = which == 1 ? "Enter Bunker" : "Revive";
+        setPaused(false);
+        checkSize();
+        Rect box = boxInCapture(sp);
+        if (box == null) {
+            toastMain("Atur dulu kotak kuning (Atur posisi).");
+            return;
+        }
+        Image old = acquire();
+        if (old != null) old.close();
+        Image img = null;
+        long until = State.now() + 1500;
+        while (State.now() < until && (img = acquire()) == null) Thread.sleep(30);
+        if (img == null) {
+            toastMain("Belum ada gambar baru dari layar. Coba lagi.");
+            return;
+        }
+        try {
+            scanBox(img, box, sp.getBoolean(Prefs.FLIP, false));
+        } finally {
+            img.close();
+        }
+        int minPct = Math.max(1, sp.getInt(Prefs.GREEN_PCT, Prefs.D_GREEN_PCT));
+        if (greenPct < minPct || !featOk) {
+            toastMain("Tidak ada tombol hijau di kotak kuning (hijau " + greenPct + "%). Tekan saat tombol "
+                    + name + " terlihat di dalam kotak.");
+            return;
+        }
+        String key = which == 1 ? Prefs.REF_ENTER : Prefs.REF_REVIVE;
+        sp.edit().putString(key, Prefs.encode(feat)).apply();
+        String other = sp.getString(which == 1 ? Prefs.REF_REVIVE : Prefs.REF_ENTER, null);
+        int sim = Prefs.similarity(feat, Prefs.decode(other));
+        String msg = "Contoh " + name + " tersimpan.";
+        if (sim >= 90) {
+            msg += " Tapi hampir sama dengan contoh " + (which == 1 ? "Revive" : "Enter Bunker") + " (" + sim
+                    + "%). Mungkin tersimpan dari tombol yang salah: simpan ulang.";
+        } else if (sim >= 0) {
+            msg += " Beda dengan contoh " + (which == 1 ? "Revive" : "Enter Bunker") + ": mirip " + sim + "%.";
+        }
+        State.log("Contoh " + name + " disimpan");
+        toastMain(msg);
     }
 
     // ------------------------------------------------------------------ mesin utama
 
     private void engineLoop() {
-        boolean visible = false;      // tombol hijau terlihat (hasil gambar terakhir)
-        boolean appearanceTapped = false;
+        boolean visible = false;      // tombol Enter Bunker terlihat (hasil gambar terakhir)
+        boolean appearanceTapped = false, otherLogged = false;
         int freshGreenSinceTap = 0;
         long lastTapAt = 0, lastPreview = 0;
         while (alive) {
@@ -287,12 +387,19 @@ public class CaptureService extends Service {
             SharedPreferences sp = Prefs.get(this);
             int checkMs = Math.max(20, sp.getInt(Prefs.CHECK_MS, Prefs.D_CHECK_MS));
             try {
+                int req = sampleReq;
+                if (req != 0) {
+                    sampleReq = 0;
+                    takeSample(req, sp);
+                    continue;
+                }
                 if (!State.enterOn) {
                     setPaused(true);
                     State.inside = false;
+                    State.isEnter = false;
                     visible = false;
                     appearanceTapped = false;
-                    Thread.sleep(200);
+                    Thread.sleep(150);
                     continue;
                 }
                 setPaused(false);
@@ -303,7 +410,16 @@ public class CaptureService extends Service {
                     Thread.sleep(300);
                     continue;
                 }
+                byte[] refE = Prefs.decode(sp.getString(Prefs.REF_ENTER, null));
+                if (refE == null) {
+                    State.enterStatus = "simpan contoh Enter dulu";
+                    Thread.sleep(300);
+                    continue;
+                }
+                byte[] refR = Prefs.decode(sp.getString(Prefs.REF_REVIVE, null));
                 int minPct = Math.max(1, sp.getInt(Prefs.GREEN_PCT, Prefs.D_GREEN_PCT));
+                int minMatch = sp.getInt(Prefs.MIN_MATCH, Prefs.D_MIN_MATCH);
+                boolean green = false;
 
                 Image img = acquire();
                 if (img != null) {
@@ -312,43 +428,59 @@ public class CaptureService extends Service {
                     } finally {
                         img.close();
                     }
+                    green = greenPct >= minPct && featOk;
+                    int mE = green ? Prefs.similarity(feat, refE) : -1;
+                    int mR = green && refR != null ? Prefs.similarity(feat, refR) : -1;
+                    // Enter Bunker = cukup mirip contoh Enter, dan (kalau ada contoh Revive) lebih mirip Enter
+                    visible = green && mE >= minMatch && (mR < 0 || mE > mR);
                     State.greenPct = greenPct;
                     State.redPct = redPct;
-                    visible = greenPct >= minPct;
-                    State.inside = !visible && redPct >= minPct;
+                    State.matchEnter = mE;
+                    State.matchRevive = mR;
+                    State.isEnter = visible;
+                    State.inside = greenPct < minPct && redPct >= minPct;
                     if (visible && appearanceTapped) freshGreenSinceTap++;
+                    if (green && !visible) {
+                        if (!otherLogged) State.log("Tombol hijau lain (Revive?), tidak diketuk. Mirip Enter " + mE + "%");
+                        otherLogged = true;
+                        State.enterStatus = "hijau tapi bukan Enter (" + mE + "%)";
+                    } else if (!green) {
+                        otherLogged = false;
+                    }
                     long now = State.now();
                     if (now - lastPreview > 1000) {
                         lastPreview = now;
                         int cw = box.width(), ch = box.height();
                         State.boxPreview = Bitmap.createBitmap(pxBuf, 0, cw, cw, ch, Bitmap.Config.ARGB_8888);
                     }
+                } else {
+                    green = State.matchEnter >= 0; // gambar sama seperti sebelumnya
                 }
 
                 if (!visible) {
                     if (appearanceTapped) State.log(State.inside ? "Masuk bunker (tombol merah terlihat)" : "Tombol hilang");
                     appearanceTapped = false;
                     freshGreenSinceTap = 0;
-                    State.enterStatus = State.inside ? "di dalam bunker" : "menunggu tombol";
+                    if (!green) State.enterStatus = State.inside ? "di dalam bunker" : "menunggu tombol";
                 } else {
                     long now = State.now();
                     int retryMs = Math.max(50, sp.getInt(Prefs.RETRY_MS, Prefs.D_RETRY_MS));
                     // ketukan pertama langsung; ketukan ulang hanya kalau sudah lewat "Ulang tiap" DAN
-                    // gambar-gambar BARU setelah ketukan masih hijau (gambar lama tidak dipercaya, supaya
-                    // tidak sampai mengetuk tombol merah Exit Bunker)
+                    // gambar-gambar BARU setelah ketukan masih Enter Bunker (gambar lama tidak dipercaya)
                     boolean tapNow = !appearanceTapped
                             || (now - lastTapAt >= retryMs && freshGreenSinceTap >= FRESH_FRAMES);
                     if (tapNow) {
-                        int x = Math.round(greenCx * realW / capW), y = Math.round(greenCy * realH / capH);
+                        int x = Math.round(tapCx * realW / capW), y = Math.round(tapCy * realH / capH);
                         int tapMs = Math.max(1, sp.getInt(Prefs.TAP_MS, Prefs.D_TAP_MS));
                         TapService ts = TapService.instance;
                         boolean ok = ts != null && ts.tap(x, y, tapMs);
                         if (ok) State.enterTaps++;
-                        if (!appearanceTapped) State.log("Enter Bunker terlihat, ketuk" + (ok ? "" : " (gagal)"));
+                        if (!appearanceTapped) State.log("Enter Bunker terlihat (mirip " + State.matchEnter + "%), ketuk"
+                                + (ok ? "" : " (gagal)"));
                         appearanceTapped = true;
                         lastTapAt = State.now();
                         freshGreenSinceTap = 0;
-                        State.enterStatus = "tombol terlihat, mengetuk";
+                        State.enterStatus = "Enter terlihat, mengetuk";
                     } else {
                         State.enterStatus = "masih terlihat, ketuk lagi";
                     }

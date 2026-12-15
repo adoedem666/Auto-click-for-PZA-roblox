@@ -38,7 +38,7 @@ public class MainActivity extends Activity {
     private final Handler h = new Handler(Looper.getMainLooper());
 
     private TextView crashWarn, holdLine, enterLine, captureLine, stepA11y, stepNotif, a11yBtn, notifBtn;
-    private TextView boxInfo, logText, errText;
+    private TextView boxInfo, logText, errText, refLine;
     private LinearLayout setupCard;
     private ImageView boxImage;
     private Bitmap shownBitmap;
@@ -133,11 +133,29 @@ public class MainActivity extends Activity {
         // ---------------------------------------------------------- Auto Enter Bunker
         LinearLayout ent = card(root, 14);
         text(ent, "Auto Enter Bunker", 16, TXT, true);
-        text(ent, "Tombol dikenali dari warna hijau terangnya di dalam kotak kuning. Begitu terlihat, tengah warna hijau "
-                + "diketuk. Kalau masih hijau, diketuk lagi.", 12, MUTED, false).setPadding(0, dp(4), 0, 0);
+        text(ent, "Tombol hijau terang di kotak kuning dicocokkan dengan contoh yang Anda simpan, supaya tombol "
+                + "Revive (hijau juga) tidak ikut diketuk. Kalau cocok dengan Enter Bunker, bagian kiri tombol diketuk; "
+                + "kalau masih terlihat, diketuk lagi.", 12, MUTED, false).setPadding(0, dp(4), 0, 0);
+        text(ent, "Simpan contoh dari panel di dalam game: saat Enter Bunker terlihat di kotak, tekan \"Simpan Enter\". "
+                + "Saat mati dan tombol Revive terlihat, tekan \"Simpan Revive\" (disarankan).", 12, MUTED, false)
+                .setPadding(0, dp(6), 0, 0);
+        refLine = text(ent, "", 13, SEC, false);
+        refLine.setPadding(0, dp(8), 0, 0);
+        LinearLayout refBtns = row(ent);
+        refBtns.setPadding(0, dp(6), 0, 0);
+        refBtns.addView(chip("Hapus contoh Enter", BTN, v -> {
+            sp.edit().remove(Prefs.REF_ENTER).apply();
+            State.setEnter(false);
+            State.log("Contoh Enter Bunker dihapus");
+        }), wrapLp(0));
+        refBtns.addView(chip("Hapus contoh Revive", BTN, v -> {
+            sp.edit().remove(Prefs.REF_REVIVE).apply();
+            State.log("Contoh Revive dihapus");
+        }), wrapLp(6));
         stepper(ent, "Lama tap", "Lebih lama = lebih pasti terbaca saat FPS turun.", Prefs.TAP_MS, Prefs.D_TAP_MS, Prefs.TAP_STEPS, " ms");
         stepper(ent, "Ketuk lagi tiap", "Selama tombol masih hijau.", Prefs.RETRY_MS, Prefs.D_RETRY_MS, Prefs.RETRY_STEPS, " ms");
         stepper(ent, "Periksa kotak tiap", "Lebih kecil = lebih cepat bereaksi, sedikit lebih berat.", Prefs.CHECK_MS, Prefs.D_CHECK_MS, Prefs.CHECK_STEPS, " ms");
+        stepper(ent, "Kemiripan minimal", "Seberapa mirip dengan contoh Enter supaya diketuk.", Prefs.MIN_MATCH, Prefs.D_MIN_MATCH, Prefs.MATCH_STEPS, " %");
         stepper(ent, "Batas hijau", "Bagian kotak yang harus hijau terang supaya dianggap tombol.", Prefs.GREEN_PCT, Prefs.D_GREEN_PCT, Prefs.GREEN_STEPS, " %");
         toggle(ent, "Gambar terbalik", "Nyalakan hanya kalau pratinjau di bawah tampak terbalik.", Prefs.FLIP, false);
 
@@ -258,6 +276,12 @@ public class MainActivity extends Activity {
         stepNotif.setTextColor(n ? GREEN_T : ORANGE_T);
         notifBtn.setVisibility(n ? View.GONE : View.VISIBLE);
 
+        boolean hasE = Prefs.decode(sp.getString(Prefs.REF_ENTER, null)) != null;
+        boolean hasR = Prefs.decode(sp.getString(Prefs.REF_REVIVE, null)) != null;
+        refLine.setText((hasE ? "✓ Contoh Enter tersimpan" : "✗ Contoh Enter belum ada (wajib)") + "   ·   "
+                + (hasR ? "✓ Contoh Revive tersimpan" : "Contoh Revive belum ada"));
+        refLine.setTextColor(hasE ? (hasR ? GREEN_T : SEC) : ORANGE_T);
+
         Bitmap bm = State.boxPreview;
         if (bm != null && bm != shownBitmap) {
             shownBitmap = bm;
@@ -267,10 +291,16 @@ public class MainActivity extends Activity {
             boxInfo.setText("Nyalakan Auto Enter Bunker untuk melihat isi kotak.");
         } else {
             int min = sp.getInt(Prefs.GREEN_PCT, Prefs.D_GREEN_PCT);
-            String verdict = State.greenPct >= min ? "tombol Enter Bunker TERLIHAT"
-                    : (State.inside ? "di dalam bunker (merah)" : "tidak ada tombol");
+            String verdict;
+            if (State.isEnter) verdict = "Enter Bunker TERLIHAT (diketuk)";
+            else if (State.matchEnter >= 0) verdict = "tombol hijau lain, TIDAK diketuk";
+            else if (State.inside) verdict = "di dalam bunker (merah)";
+            else verdict = "tidak ada tombol";
+            String match = State.matchEnter < 0 ? "" : "\nMirip Enter " + State.matchEnter + "% (minimal "
+                    + sp.getInt(Prefs.MIN_MATCH, Prefs.D_MIN_MATCH) + "%)"
+                    + (State.matchRevive >= 0 ? "  ·  mirip Revive " + State.matchRevive + "%" : "");
             boxInfo.setText("Hijau " + State.greenPct + "% (batas " + min + "%)  ·  Merah " + State.redPct
-                    + "%  →  " + verdict);
+                    + "%" + match + "\n→ " + verdict);
         }
 
         if (State.logVersion != shownLogVersion) {

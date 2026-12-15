@@ -35,6 +35,53 @@ public final class Prefs {
     public static final int D_GREEN_PCT = 10;
     public static final int[] GREEN_STEPS = { 3, 5, 8, 10, 15, 20, 30, 40 };
 
+    // ------------------------------------------------------------------ contoh tombol (Enter vs Revive)
+    /** Pola tulisan di dalam tombol hijau, disimpan dari layar (bukan teks). */
+    public static final String REF_ENTER = "ref_enter", REF_REVIVE = "ref_revive";
+    /** Kemiripan minimal dengan contoh Enter Bunker supaya diketuk (persen). */
+    public static final String MIN_MATCH = "min_match";
+    public static final int D_MIN_MATCH = 75;
+    public static final int[] MATCH_STEPS = { 50, 60, 65, 70, 75, 80, 85, 90, 95 };
+    /** Ukuran pola: kotak-kotak kecil di dalam tombol. */
+    public static final int GRID_W = 24, GRID_H = 8;
+
+    public static String encode(byte[] f) {
+        StringBuilder sb = new StringBuilder(f.length * 2);
+        for (byte b : f) {
+            int v = b & 0xFF;
+            sb.append(Character.forDigit(v >> 4, 16)).append(Character.forDigit(v & 15, 16));
+        }
+        return sb.toString();
+    }
+
+    /** null kalau belum ada / rusak. */
+    public static byte[] decode(String s) {
+        if (s == null || s.length() != GRID_W * GRID_H * 2) return null;
+        byte[] out = new byte[GRID_W * GRID_H];
+        for (int i = 0; i < out.length; i++) {
+            int hi = Character.digit(s.charAt(i * 2), 16), lo = Character.digit(s.charAt(i * 2 + 1), 16);
+            if (hi < 0 || lo < 0) return null;
+            out[i] = (byte) ((hi << 4) | lo);
+        }
+        return out;
+    }
+
+    /**
+     * Kemiripan dua pola (0..100). Hanya bagian yang BUKAN hijau (tulisan) yang dihitung,
+     * jadi latar hijau yang sama tidak membuat dua tombol berbeda terlihat mirip.
+     */
+    public static int similarity(byte[] a, byte[] b) {
+        if (a == null || b == null || a.length != b.length) return -1;
+        long diff = 0, mass = 0;
+        for (int i = 0; i < a.length; i++) {
+            int x = a[i] & 0xFF, y = b[i] & 0xFF;
+            diff += Math.abs(x - y);
+            mass += Math.max(x, y);
+        }
+        if (mass == 0) return 100;
+        return (int) Math.max(0, Math.round(100.0 * (1.0 - (double) diff / mass)));
+    }
+
     /** Gambar rekaman terbalik 180 derajat (jarang; hanya kalau kotak tidak pernah melihat tombol). */
     public static final String FLIP = "flip";
 

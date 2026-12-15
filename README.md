@@ -5,7 +5,7 @@ Two things, nothing else. Both run on their own; you don't touch LDPlayer while 
 | Feature | What it does |
 |---|---|
 | **Auto hold** | Keeps a finger pressed on points **H1..H5**, like a real finger held down. Use 0 to 5 points (0 = not used). Option: keep holding inside the bunker, or let go when the red Exit Bunker button is visible. |
-| **Auto Enter Bunker** | Watches a yellow box where the Enter Bunker button appears. When the box turns **bright green** (the button), it taps the middle of the green. While it stays green, it taps again. Zombies (dull green) don't count. |
+| **Auto Enter Bunker** | Watches a yellow box where the Enter Bunker button appears. When a **bright green** button is there, the pattern of the text inside it is compared with the samples you saved, so the green **Revive** button on the death screen is not tapped. If it's Enter Bunker, it taps the left part of the button (so the touch mark doesn't cover the text). While it stays visible, it taps again. Zombies (dull green) don't count. |
 
 Tapping and holding share one gesture engine, so the hold doesn't let go when Enter Bunker is tapped.
 
@@ -16,7 +16,7 @@ On the floating panel, with **− / +** (saved instantly):
 - **Lama tap** (tap length): default **120 ms**, so the tap registers even when FPS drops.
 - **Ulang tiap** (retry): default **300 ms** while the button is still green. A retry only happens after 2 fresh green screenshots since the last tap, so an old image can't make it tap the red Exit button.
 
-In the app: check interval (default 80 ms), green threshold (default 10% of the box), flipped image, and hold inside the bunker.
+In the app: minimum match with the Enter sample (default 75%), check interval (default 80 ms), green threshold (default 10% of the box), flipped image, and hold inside the bunker.
 
 ## Setup
 
@@ -24,11 +24,12 @@ In the app: check interval (default 80 ms), green threshold (default 10% of the 
 2. Open PZAautomation and turn on the accessibility service **"PZAautomation (ketuk otomatis)"**.
 3. Tap **Tampilkan panel di atas game** and open Roblox.
 4. On the panel, tap **Atur posisi**: use − / + titik for the number of hold points, drag **H1..H5** where they should be held, and move or resize the **yellow box** over where the Enter Bunker button appears (a bit bigger than the button is fine). Tap **Selesai**.
-5. Tap the **Auto hold** and **Enter Bunker** cards to turn them on. The first time Enter Bunker is turned on, Android asks for screen capture once per session: allow it.
+5. Save the button samples from the panel: when **Enter Bunker** is showing inside the yellow box, tap **Simpan Enter** (required). When you die and **Revive** shows, tap **Simpan Revive** (recommended). This is a one-time step; the samples stay saved. Matching is not text reading, it's just a tiny pattern compare, so it adds no noticeable load.
+6. Tap the **Auto hold** and **Enter Bunker** cards to turn them on. The first time Enter Bunker is turned on, Android asks for screen capture once per session: allow it.
 
 Card colours: green = running, orange = waiting, grey = off. **—** shrinks the panel to a small dot bar (tap it to open again, drag to move). **✕** stops everything.
 
-The app's **Cek kotak** section shows what the box sees (green % / red %) for checking the box position.
+The app's **Cek kotak** section shows what the box sees (green % / red %, how much it looks like Enter / Revive) for checking the box position.
 
 ## Build
 

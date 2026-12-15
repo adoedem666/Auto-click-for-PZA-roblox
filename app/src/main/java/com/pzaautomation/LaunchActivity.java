@@ -14,6 +14,8 @@ import android.widget.Toast;
 public class LaunchActivity extends Activity {
 
     public static final String EXTRA_START_ENTER = "start_enter";
+    /** Hanya mulai rekam layar (untuk menyimpan contoh tombol), tanpa menyalakan Auto Enter Bunker. */
+    public static final String EXTRA_CAPTURE = "capture";
     private static final int REQ = 2001;
 
     @Override
@@ -29,12 +31,12 @@ public class LaunchActivity extends Activity {
             return;
         }
         ts.showPanel();
-        if (!getIntent().getBooleanExtra(EXTRA_START_ENTER, false)) {
+        if (!startEnter() && !getIntent().getBooleanExtra(EXTRA_CAPTURE, false)) {
             finish();
             return;
         }
         if (State.capturing) {
-            State.setEnter(true);
+            if (startEnter()) State.setEnter(true);
             finish();
             return;
         }
@@ -47,6 +49,10 @@ public class LaunchActivity extends Activity {
         }
     }
 
+    private boolean startEnter() {
+        return getIntent().getBooleanExtra(EXTRA_START_ENTER, false);
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
@@ -56,8 +62,9 @@ public class LaunchActivity extends Activity {
                 i.putExtra(CaptureService.EXTRA_CODE, resultCode);
                 i.putExtra(CaptureService.EXTRA_DATA, data);
                 startForegroundService(i);
-                State.setEnter(true);
+                if (startEnter()) State.setEnter(true);
             } else {
+                CaptureService.sampleReq = 0;
                 Toast.makeText(this, "Izin rekam layar ditolak. Auto Enter Bunker butuh izin ini untuk melihat tombolnya.",
                         Toast.LENGTH_LONG).show();
             }
