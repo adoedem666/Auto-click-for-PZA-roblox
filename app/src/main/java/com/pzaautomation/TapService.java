@@ -37,23 +37,26 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * Layanan Aksesibilitas PZAautomation:
- * - mesin ketuk: jari DITAHAN (Auto hold), ketukan Enter Bunker (didahulukan) dan Auto tap berjalan bersamaan,
- * - panel melayang (3 kartu + atur waktu), bar kecil saat diperkecil (ketuk = nyala / mati),
- * - mode atur posisi: titik tahan H1..H5, titik tap A1..A5, dan kotak tombol Enter Bunker.
+ * - mesin ketuk: jari yang tetap menempel (Auto hold H1..H5 + joystick Jalan), ketukan Enter Bunker (didahulukan)
+ *   dan Auto tap, semuanya bersamaan,
+ * - panel melayang (4 kartu + atur waktu), bar kecil saat diperkecil (ketuk = nyala / mati),
+ * - mode atur posisi: titik H, titik A, joystick J / J→, dan kotak tombol Enter Bunker.
  */
 public class TapService extends AccessibilityService {
 
     public static volatile TapService instance;
 
-    private static final long HOLD_SEG = 200;          // panjang satu potongan jari ditahan (ms), sama seperti versi lama
-    private static final long HOLD_RETRY_MS = 300;      // gagal dikirim / tidak ada jawaban: coba tahan lagi setelah ini
-    private static final long HOLD_BACKOFF_MS = 2000;   // tahanan terpotong: tunggu sebelum menahan lagi
+    private static final long HOLD_SEG = 200;          // panjang satu potongan jari ditahan (mode bersambung)
+    private static final long HOLD_BACKOFF_MS = 2000;   // tahanan dibatalkan (mungkin sentuhan Anda): tunggu sebelum menahan lagi
+    private static final long HOLD_RETRY_MS = 300;      // gagal dikirim / tidak ada jawaban: coba lagi setelah ini
+    private static final long SLIDE_MS = 60;            // lama jempol joystick bergeser dari J ke J→
+    private static final int CONT_FAILS_TO_SWITCH = 3;
 
     // warna
     private static final int BG_PANEL = 0xF2161616, BTN = 0xFF3A3A3A, BTN_GREEN = 0xFF2E7D32;
     private static final int CARD_OFF = 0xFF2A2A2A, CARD_ON = 0xFF1E5E2A, CARD_WAIT = 0xFF7A4508;
     private static final int TXT_SEC = 0xFFB0B0B0;
-    private static final int HOLD_COLOR = 0xCC8E24AA, TAP_COLOR = 0xCC1E88E5, BOX_COLOR = 0xFFFFEB3B;
+    private static final int HOLD_COLOR = 0xCC8E24AA, TAP_COLOR = 0xCC1E88E5, WALK_COLOR = 0xCC00897B, BOX_COLOR = 0xFFFFEB3B;
 
     private WindowManager wm;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -131,9 +134,16 @@ public class TapService extends AccessibilityService {
 
     /** Antrean ketukan: Enter Bunker masuk di DEPAN, Auto tap di belakang. */
     private final LinkedBlockingDeque<TapReq> tapQ = new LinkedBlockingDeque<>();
-    /** Titik yang sedang ingin ditahan (null = tidak ada). */
+    /**
+     * Jari yang harus tetap menempel: {xMulai, yMulai, xAkhir, yAkhir}.
+     * Titik tahan H: mulai = akhir. Joystick: mulai di J, bergeser ke J→, lalu diam di sana.
+     */
     private volatile int[][] holdWant = null;
     private volatile long holdBackoffUntil = 0;
+    /** Mode tekan lama: perangkat ini membatalkan tahanan bersambung, jadi tahan = satu tekanan panjang. */
+    volatile boolean longMode = false;
+    /** Mode tekan lama + ada jari menempel + Auto tap nyala: ketukan Auto tap ikut dikirim di dalam tekanan panjang. */
+    private volatile boolean packingTaps = false;
 
     /** Ketuk satu titik (Enter Bunker, didahulukan). Dipanggil dari thread latar; menunggu sampai selesai. */
     public boolean tap(int x, int y, long durationMs) {
@@ -161,10 +171,38 @@ public class TapService extends AccessibilityService {
         return p;
     }
 
+    private static boolean slides(int[] p) {
+        return Math.hypot(p[2] - p[0], p[3] - p[1]) >= 1;
+    }
+
+    /** Jalur jari menempel untuk satu potongan bersambung (bergeser sepanjang potongan pertama). */
+    private static Path firstPiecePath(int[] p) {
+        Path path = pathAt(p[0], p[1]);
+        if (slides(p)) path.lineTo(p[2], p[3]);
+        return path;
+    }
+
+    /**
+     * Jalur jari menempel untuk satu tekanan panjang selama durMs. Waktu di sepanjang jalur sebanding dengan panjangnya,
+     * jadi supaya jempol bergeser cepat (SLIDE_MS) lalu DIAM di J→, sisanya diisi goyangan kecil di tempat.
+     */
+    private static Path longPath(int[] p, long durMs) {
+        Path path = pathAt(p[0], p[1]);
+        if (!slides(p)) return path;
+        path.lineTo(p[2], p[3]);
+        double slide = Math.hypot(p[2] - p[0], p[3] - p[1]);
+        double rest = slide * Math.max(0, durMs - SLIDE_MS) / SLIDE_MS;
+        double amp = Math.max(3, rest / 20000.0); // paling banyak 20000 goyangan
+        int n = (int) Math.ceil(rest / amp);
+        float dy = (float) (p[3] > amp + 1 ? -amp : amp);
+        for (int i = 0; i < n; i++) path.lineTo(p[2], i % 2 == 0 ? p[3] + dy : p[3]);
+        return path;
+    }
+
     private static boolean samePts(int[][] a, int[][] b) {
         if (a == null || b == null) return a == b;
         if (a.length != b.length) return false;
-        for (int i = 0; i < a.length; i++) if (a[i][0] != b[i][0] || a[i][1] != b[i][1]) return false;
+        for (int i = 0; i < a.length; i++) if (!Arrays.equals(a[i], b[i])) return false;
         return true;
     }
 
@@ -174,6 +212,8 @@ public class TapService extends AccessibilityService {
         volatile int res = -3;
         /** Dibatalkan oleh gerakan kita sendiri yang lebih baru (bukan sentuhan Anda). */
         volatile boolean superseded = false;
+        long start, every, dur;
+        int rounds, perRound, nPts;
 
         boolean ended() { return done.getCount() == 0; }
     }
@@ -200,10 +240,6 @@ public class TapService extends AccessibilityService {
         return h.res;
     }
 
-    /** Mode tekan lama: HP ini membatalkan tahanan bersambung, jadi tahan = satu tekanan panjang. */
-    volatile boolean longMode = false;
-    private static final int CONT_FAILS_TO_SWITCH = 3;
-
     private int[][] capHold(int[][] want, int maxStrokes) {
         if (want != null && State.now() < holdBackoffUntil) want = null;
         if (want != null && want.length > maxStrokes - 1) want = Arrays.copyOf(want, maxStrokes - 1);
@@ -219,12 +255,30 @@ public class TapService extends AccessibilityService {
     private void logCut(int r, TapReq tap, String how) {
         State.holdCuts++;
         String why = r == 0 ? "dibatalkan Android" : (r == -1 ? "gagal dikirim" : "tidak ada jawaban");
-        String what = tap == null ? "hold saja" : "hold + ketukan " + tap.pts.length + " titik";
-        State.log("Hold terpotong #" + State.holdCuts + ": " + why + " (" + what + ", " + how + ")");
+        String what = tap == null ? "tahan saja" : "tahan + ketukan " + tap.pts.length + " titik";
+        State.log("Hold/Jalan terpotong #" + State.holdCuts + ": " + why + " (" + what + ", " + how + ")");
+    }
+
+    private int packIdx = 0;
+
+    /** Hitung ketukan Auto tap yang sudah ikut terkirim di dalam tekanan panjang. */
+    private void creditPacked(Live l, boolean full) {
+        if (l == null || l.rounds <= 0) return;
+        int done;
+        if (full) {
+            done = l.rounds;
+        } else {
+            long el = State.now() - l.start;
+            done = el <= 0 ? 0 : (int) Math.min(l.rounds, (el + l.every - 1) / l.every);
+        }
+        State.tapCount += done;
+        if (l.perRound == 1 && l.nPts > 0) packIdx = (packIdx + done) % l.nPts;
+        l.rounds = 0;
     }
 
     private void gestureLoop() {
         int maxStrokes = Math.max(2, GestureDescription.getMaxStrokeCount());
+        long maxDur = Math.max(2000, GestureDescription.getMaxGestureDuration() - 500);
         // --- mode bersambung
         GestureDescription.StrokeDescription[] cont = null;
         int[][] contPts = null;
@@ -232,7 +286,7 @@ public class TapService extends AccessibilityService {
         // --- mode tekan lama
         Live live = null;
         int[][] livePts = null;
-        long longSeg = Math.max(1000, Math.min(30000, GestureDescription.getMaxGestureDuration() - 500));
+        boolean livePacking = false;
 
         while (alive) {
             try {
@@ -240,8 +294,10 @@ public class TapService extends AccessibilityService {
 
                 if (longMode) {
                     // ---------------------------------------------------------- tekan lama
-                    if (cont != null) { cont = null; contPts = null; }
+                    cont = null;
+                    contPts = null;
                     if (live != null && live.ended()) {
+                        creditPacked(live, live.res == 1);
                         if (live.res == 0 && !live.superseded) {
                             logCut(0, null, "tekan lama");
                             holdBackoffUntil = State.now() + HOLD_BACKOFF_MS;
@@ -253,12 +309,14 @@ public class TapService extends AccessibilityService {
                         livePts = null;
                         continue;
                     }
+                    packingTaps = want != null && State.tapOn;
                     if (want == null) {
                         if (live != null) {
                             // lepas: gerakan baru membatalkan tekanan lama (jari diangkat)
                             live.superseded = true;
+                            creditPacked(live, false);
                             GestureDescription.Builder b = new GestureDescription.Builder();
-                            b.addStroke(new GestureDescription.StrokeDescription(pathAt(livePts[0][0], livePts[0][1]), 0, 1));
+                            b.addStroke(new GestureDescription.StrokeDescription(pathAt(livePts[0][2], livePts[0][3]), 0, 1));
                             dispatchWait(b.build(), 1500);
                             live = null;
                             livePts = null;
@@ -271,16 +329,61 @@ public class TapService extends AccessibilityService {
                         tap.finish(dispatchWait(b.build(), tap.dur + 1500) == 1);
                         continue;
                     }
-                    TapReq tap = (live == null || !samePts(want, livePts))
-                            ? tapQ.pollFirst() : tapQ.pollFirst(100, TimeUnit.MILLISECONDS);
-                    if (live != null && samePts(want, livePts) && tap == null) continue;
-                    // tekan lagi (baru / titik berubah / ada ketukan): gerakan baru = tahan + ketukan sekaligus
+                    boolean restart = live == null || !samePts(want, livePts) || livePacking != State.tapOn;
+                    TapReq tap = restart ? tapQ.pollFirst() : tapQ.pollFirst(50, TimeUnit.MILLISECONDS);
+                    if (!restart && tap == null) continue;
+
+                    // tekan lagi: semua jari menempel + ketukan Enter (kalau ada) + ketukan Auto tap berikutnya
+                    if (live != null) {
+                        live.superseded = true;
+                        creditPacked(live, false);
+                    }
+                    SharedPreferences sp = Prefs.get(this);
+                    boolean pack = State.tapOn;
+                    List<int[]> ap = pack ? Prefs.points(sp, Prefs.TAP) : new ArrayList<>();
+                    int every = Math.max(10, sp.getInt(Prefs.AT_EVERY, Prefs.D_AT_EVERY));
+                    int press = Math.max(1, sp.getInt(Prefs.AT_PRESS, Prefs.D_AT_PRESS));
+                    int room = maxStrokes - want.length - (tap != null ? Math.min(tap.pts.length, Math.max(1, maxStrokes - want.length)) : 0);
+                    boolean all = sp.getBoolean(Prefs.AT_ALL, false);
+                    int perRound = all ? Math.min(ap.size(), Math.max(0, room)) : 1;
+                    int rounds = (!pack || ap.isEmpty() || room <= 0 || perRound <= 0) ? 0 : room / perRound;
+                    if (rounds > 0) rounds = (int) Math.min(rounds, Math.max(1, (maxDur - press) / every + 1));
+
+                    long dur;
+                    if (rounds > 0) {
+                        dur = Math.max((long) rounds * every, (long) (rounds - 1) * every + press);
+                    } else {
+                        boolean anySlide = false;
+                        for (int[] p : want) anySlide |= slides(p);
+                        dur = anySlide ? 10000 : 30000;
+                    }
+                    if (tap != null) dur = Math.max(dur, tap.dur);
+                    dur = Math.min(dur, maxDur);
+
                     GestureDescription.Builder b = new GestureDescription.Builder();
-                    for (int[] p : want) b.addStroke(new GestureDescription.StrokeDescription(pathAt(p[0], p[1]), 0, longSeg));
+                    for (int[] p : want) b.addStroke(new GestureDescription.StrokeDescription(longPath(p, dur), 0, dur));
                     if (tap != null) addTapStrokes(b, tap, maxStrokes - want.length);
-                    if (live != null) live.superseded = true;
+                    for (int r = 0; r < rounds; r++) {
+                        for (int k = 0; k < perRound; k++) {
+                            int[] q = all ? ap.get(k) : ap.get((packIdx + r) % ap.size());
+                            b.addStroke(new GestureDescription.StrokeDescription(pathAt(q[0], q[1]), (long) r * every, press));
+                        }
+                    }
                     live = dispatchAsync(b.build());
+                    live.start = State.now();
+                    live.every = every;
+                    live.dur = dur;
+                    live.rounds = rounds;
+                    live.perRound = perRound;
+                    live.nPts = ap.size();
                     livePts = want;
+                    livePacking = pack;
+                    if (rounds > 0) {
+                        State.tapStatus = "mengetuk " + (all ? perRound + " titik bersamaan" : "A1..A" + ap.size())
+                                + " (digabung)";
+                    } else if (pack && ap.isEmpty()) {
+                        State.tapStatus = "belum ada titik tap";
+                    }
                     if (tap != null) {
                         Thread.sleep(tap.dur + 30);
                         tap.finish(!live.ended() || live.res == 1);
@@ -289,11 +392,12 @@ public class TapService extends AccessibilityService {
                 }
 
                 // -------------------------------------------------------------- bersambung
+                packingTaps = false;
                 if (cont != null && !samePts(want, contPts)) {
-                    // lepas jari yang sedang menahan
+                    // lepas jari yang sedang menempel
                     GestureDescription.Builder b = new GestureDescription.Builder();
                     for (int i = 0; i < cont.length; i++) {
-                        b.addStroke(cont[i].continueStroke(pathAt(contPts[i][0], contPts[i][1]), 0, 1, false));
+                        b.addStroke(cont[i].continueStroke(pathAt(contPts[i][2], contPts[i][3]), 0, 1, false));
                     }
                     dispatchWait(b.build(), 1500);
                     cont = null;
@@ -310,10 +414,9 @@ public class TapService extends AccessibilityService {
                 GestureDescription.Builder b = new GestureDescription.Builder();
                 GestureDescription.StrokeDescription[] next = holdN > 0 ? new GestureDescription.StrokeDescription[holdN] : null;
                 for (int i = 0; i < holdN; i++) {
-                    Path p = pathAt(want[i][0], want[i][1]);
                     next[i] = cont != null
-                            ? cont[i].continueStroke(p, 0, seg, true)
-                            : new GestureDescription.StrokeDescription(p, 0, seg, true);
+                            ? cont[i].continueStroke(pathAt(want[i][2], want[i][3]), 0, seg, true)
+                            : new GestureDescription.StrokeDescription(firstPiecePath(want[i]), 0, seg, true);
                     b.addStroke(next[i]);
                 }
                 if (tap != null) addTapStrokes(b, tap, maxStrokes - holdN);
@@ -321,7 +424,7 @@ public class TapService extends AccessibilityService {
                 int r = dispatchWait(b.build(), seg + 1500);
                 if (r == 1) {
                     if (holdN > 0) {
-                        if (cont != null) firstContFails = 0; // lanjutan berhasil: cara ini jalan di HP ini
+                        if (cont != null) firstContFails = 0; // lanjutan berhasil: cara ini jalan di perangkat ini
                         pieces = cont != null ? pieces + 1 : 1;
                     }
                     cont = next;
@@ -338,10 +441,9 @@ public class TapService extends AccessibilityService {
                         if (firstContFails >= CONT_FAILS_TO_SWITCH) {
                             longMode = true;
                             holdBackoffUntil = 0;
-                            State.log("Hold: perangkat ini memotong tahanan bersambung, pindah ke mode tekan lama");
+                            State.log("Perangkat ini memotong tahanan bersambung: pindah ke mode tekan lama");
                         } else {
                             // hanya pembatalan yang mungkin karena sentuhan Anda: beri jalan 2 detik.
-                            // gagal kirim / habis waktu bukan sentuhan: coba lagi sebentar lagi.
                             holdBackoffUntil = State.now() + (r == 0 ? HOLD_BACKOFF_MS : HOLD_RETRY_MS);
                         }
                     }
@@ -358,41 +460,51 @@ public class TapService extends AccessibilityService {
                 try { Thread.sleep(200); } catch (InterruptedException ie) { break; }
             }
         }
-        if (live != null && !live.ended()) {
+        packingTaps = false;
+        if (live != null && !live.ended() && livePts != null) {
             // layanan berhenti: angkat jari
             GestureDescription.Builder b = new GestureDescription.Builder();
-            b.addStroke(new GestureDescription.StrokeDescription(pathAt(livePts[0][0], livePts[0][1]), 0, 1));
+            b.addStroke(new GestureDescription.StrokeDescription(pathAt(livePts[0][2], livePts[0][3]), 0, 1));
             dispatchAsync(b.build());
         }
         TapReq t;
         while ((t = tapQ.poll()) != null) t.finish(false);
     }
 
-    // ================================================================== auto hold
+    // ================================================================== auto hold + jalan
 
     private void holdLoop() {
         while (alive) {
             try {
-                int[][] want = null;
+                List<int[]> ptrs = new ArrayList<>();
+                SharedPreferences sp = Prefs.get(this);
+                boolean cut = State.now() < holdBackoffUntil;
+                String mode = longMode ? " (tekan lama)" : "";
+                String cuts = State.holdCuts > 0 ? " (terpotong " + State.holdCuts + "x)" : "";
                 if (State.holdOn) {
-                    SharedPreferences sp = Prefs.get(this);
                     List<int[]> pts = Prefs.holdPoints(sp);
                     boolean keepInside = sp.getBoolean(Prefs.HOLD_INSIDE, true);
                     if (pts.isEmpty()) {
                         State.holdStatus = "belum ada titik tahan";
                     } else if (!keepInside && State.inside) {
                         State.holdStatus = "dilepas (di dalam bunker)";
-                    } else if (State.now() < holdBackoffUntil) {
-                        State.holdStatus = "terpotong, menahan lagi sebentar lagi";
-                        want = pts.toArray(new int[0][]);
                     } else {
-                        State.holdStatus = "menahan " + pts.size() + " titik" + (longMode ? " (tekan lama)" : "")
-                                + (State.holdCuts > 0 ? " (terpotong " + State.holdCuts + "x)" : "");
-                        want = pts.toArray(new int[0][]);
+                        for (int[] p : pts) ptrs.add(new int[] { p[0], p[1], p[0], p[1] });
+                        State.holdStatus = cut ? "terpotong, menahan lagi sebentar lagi"
+                                : "menahan " + pts.size() + " titik" + mode + cuts;
                     }
                 }
-                holdWant = want;
-                Thread.sleep(State.holdOn ? 100 : 250);
+                if (State.walkOn) {
+                    int[] w = Prefs.walk(sp);
+                    if (w == null) {
+                        State.walkStatus = "joystick belum diatur";
+                    } else {
+                        ptrs.add(w);
+                        State.walkStatus = cut ? "terpotong, jalan lagi sebentar lagi" : "berjalan" + mode;
+                    }
+                }
+                holdWant = ptrs.isEmpty() ? null : ptrs.toArray(new int[0][]);
+                Thread.sleep(State.holdOn || State.walkOn ? 100 : 250);
             } catch (InterruptedException e) {
                 break;
             } catch (Throwable e) {
@@ -412,6 +524,11 @@ public class TapService extends AccessibilityService {
                 if (!State.tapOn) {
                     next = 0;
                     Thread.sleep(150);
+                    continue;
+                }
+                if (packingTaps) {
+                    // ketukan sedang dikirim di dalam tekanan panjang (lihat gestureLoop)
+                    Thread.sleep(50);
                     continue;
                 }
                 long start = State.now();
@@ -462,6 +579,19 @@ public class TapService extends AccessibilityService {
                 return;
             }
             State.setHold(true);
+        }
+        updatePanel();
+    }
+
+    private void toggleWalk() {
+        if (State.walkOn) {
+            State.setWalk(false);
+        } else {
+            if (Prefs.walk(Prefs.get(this)) == null) {
+                toast("Joystick belum diatur. Tekan \"Atur posisi\" lalu + Joystick, taruh J dan J\u2192.");
+                return;
+            }
+            State.setWalk(true);
         }
         updatePanel();
     }
@@ -629,35 +759,31 @@ public class TapService extends AccessibilityService {
         }
     }
 
-    /** 0 = mati, 1 = jalan, 2 = menunggu / tidak bisa jalan. */
-    private static int holdLevel() {
-        if (!State.holdOn) return 0;
-        return State.holdStatus.startsWith("menahan") ? 1 : 2;
-    }
-
-    private static int enterLevel() {
-        if (!State.enterOn) return 0;
-        return State.capturing ? 1 : 2;
-    }
-
-    private static int tapLevel() {
-        if (!State.tapOn) return 0;
-        return State.tapStatus.startsWith("mengetuk") ? 1 : 2;
+    /** 0 = mati, 1 = jalan, 2 = menunggu / tidak bisa jalan. Urutan: hold, enter, tap, jalan. */
+    private static int[] levels() {
+        return new int[] {
+                !State.holdOn ? 0 : (State.holdStatus.startsWith("menahan") ? 1 : 2),
+                !State.enterOn ? 0 : (State.capturing ? 1 : 2),
+                !State.tapOn ? 0 : (State.tapStatus.startsWith("mengetuk") ? 1 : 2),
+                !State.walkOn ? 0 : (State.walkStatus.startsWith("berjalan") ? 1 : 2),
+        };
     }
 
     private static int cardColor(int level) {
         return level == 1 ? CARD_ON : (level == 2 ? CARD_WAIT : CARD_OFF);
     }
 
+    private static final String[] NAMES = { "Hold", "Enter", "Tap", "Jalan" };
+
     // ================================================================== panel
 
     private LinearLayout panel, timesBox;
     private WindowManager.LayoutParams panelLp;
     private TextView title, timesHead, insideChip, modeChip, lastLog;
-    /** Kartu: 0 = hold, 1 = enter, 2 = tap. */
-    private final LinearLayout[] cardBox = new LinearLayout[3];
-    private final TextView[] cardTitle = new TextView[3], cardSt = new TextView[3];
-    private final int[] shownLevel = { -1, -1, -1 };
+    /** Kartu: 0 = hold, 1 = enter, 2 = tap, 3 = jalan. */
+    private final LinearLayout[] cardBox = new LinearLayout[4];
+    private final TextView[] cardTitle = new TextView[4], cardSt = new TextView[4];
+    private final int[] shownLevel = { -1, -1, -1, -1 };
     private int shownInside = -1, shownMode = -1;
     /** Nilai ms yang tampil di panel, diperbarui kalau diubah dari aplikasi. */
     private final List<Object[]> adjusters = new ArrayList<>();
@@ -672,6 +798,15 @@ public class TapService extends AccessibilityService {
             if (panel != null) main.postDelayed(this, 300);
         }
     };
+
+    private Runnable toggleFor(int i) {
+        switch (i) {
+            case 0: return this::toggleHold;
+            case 1: return this::toggleEnter;
+            case 2: return this::toggleTap;
+            default: return this::toggleWalk;
+        }
+    }
 
     public void showPanel() {
         main.post(() -> {
@@ -699,13 +834,13 @@ public class TapService extends AccessibilityService {
         });
     }
 
-    private LinearLayout card(int i, String name) {
+    private LinearLayout card(int i) {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
-        c.setPadding(dp(8), dp(7), dp(6), dp(7));
+        c.setPadding(dp(8), dp(6), dp(6), dp(6));
         c.setBackground(rounded(CARD_OFF, 10));
         TextView t = text(12, Color.WHITE, true);
-        t.setText(name);
+        t.setText(NAMES[i]);
         t.setSingleLine(true);
         TextView s = text(9, 0xFFE0E0E0, false);
         s.setSingleLine(true);
@@ -715,6 +850,8 @@ public class TapService extends AccessibilityService {
         cardBox[i] = c;
         cardTitle[i] = t;
         cardSt[i] = s;
+        final Runnable act = toggleFor(i);
+        c.setOnClickListener(v -> { haptic(v); act.run(); });
         return c;
     }
 
@@ -782,14 +919,14 @@ public class TapService extends AccessibilityService {
         head.addView(close, wrap(6));
         panel.addView(head);
 
-        LinearLayout cards = row();
-        cards.addView(card(0, "Hold"), weight(0));
-        cards.addView(card(1, "Enter"), weight(5));
-        cards.addView(card(2, "Tap"), weight(5));
-        cardBox[0].setOnClickListener(v -> { haptic(v); toggleHold(); });
-        cardBox[1].setOnClickListener(v -> { haptic(v); toggleEnter(); });
-        cardBox[2].setOnClickListener(v -> { haptic(v); toggleTap(); });
-        panel.addView(cards, fill(2));
+        LinearLayout cards1 = row();
+        cards1.addView(card(0), weight(0));
+        cards1.addView(card(3), weight(5));
+        LinearLayout cards2 = row();
+        cards2.addView(card(1), weight(0));
+        cards2.addView(card(2), weight(5));
+        panel.addView(cards1, fill(2));
+        panel.addView(cards2, fill(5));
 
         // atur waktu (bisa dilipat supaya panel pendek)
         timesHead = chip("", 11, 0xFF262626, TXT_SEC);
@@ -883,21 +1020,20 @@ public class TapService extends AccessibilityService {
 
     private void updatePanel() {
         if (panel == null) return;
-        int[] lv = { holdLevel(), enterLevel(), tapLevel() };
+        int[] lv = levels();
         if (minimized) {
             updateMini(lv);
             return;
         }
         if (panelHiddenForEdit) return;
 
-        boolean[] on = { State.holdOn, State.enterOn, State.tapOn };
-        String[] names = { "Hold", "Enter", "Tap" };
-        for (int i = 0; i < 3; i++) {
+        boolean[] on = { State.holdOn, State.enterOn, State.tapOn, State.walkOn };
+        for (int i = 0; i < 4; i++) {
             if (lv[i] != shownLevel[i]) {
                 shownLevel[i] = lv[i];
                 cardBox[i].setBackground(rounded(cardColor(lv[i]), 10));
             }
-            setIf(cardTitle[i], names[i] + "  " + (on[i] ? "ON" : "OFF"));
+            setIf(cardTitle[i], NAMES[i] + "  " + (on[i] ? "ON" : "OFF"));
         }
         setIf(cardSt[0], State.holdOn ? State.holdStatus : "ketuk: nyala");
         String es;
@@ -906,6 +1042,7 @@ public class TapService extends AccessibilityService {
         else es = State.enterStatus + " (" + State.enterTaps + "x)";
         setIf(cardSt[1], es);
         setIf(cardSt[2], State.tapOn ? State.tapStatus + " (" + State.tapCount + "x)" : "ketuk: nyala");
+        setIf(cardSt[3], State.walkOn ? State.walkStatus : "ketuk: nyala");
 
         SharedPreferences sp = Prefs.get(this);
         int inside = sp.getBoolean(Prefs.HOLD_INSIDE, true) ? 1 : 0;
@@ -930,13 +1067,13 @@ public class TapService extends AccessibilityService {
 
     private LinearLayout mini;
     private WindowManager.LayoutParams lpMini;
-    private final TextView[] miniBtn = new TextView[3];
-    private final int[] miniShown = { -1, -1, -1 };
+    private final TextView[] miniBtn = new TextView[4];
+    private final int[] miniShown = { -1, -1, -1, -1 };
     private boolean minimized = false;
 
     /**
-     * Bar kecil: [⠿ geser] [Hold] [Enter] [Tap] [⤢ buka panel].
-     * Ketuk Hold / Enter / Tap = nyala / mati. Warna: hijau = jalan, oranye = menunggu, abu-abu = mati.
+     * Bar kecil: [⠇ geser] [Hold] [Jalan] [Enter] [Tap] [⤢ buka panel].
+     * Ketuk tombolnya = nyala / mati. Warna: hijau = jalan, oranye = menunggu, abu-abu = mati.
      */
     private void minimizePanel() {
         if (panel == null || minimized) return;
@@ -951,20 +1088,20 @@ public class TapService extends AccessibilityService {
         TextView grip = chip("\u2807", 15, 0x00000000, TXT_SEC);
         grip.setPadding(dp(6), dp(6), dp(6), dp(6));
         mini.addView(grip);
-        String[] names = { "Hold", "Enter", "Tap" };
-        Runnable[] acts = { this::toggleHold, this::toggleEnter, this::toggleTap };
-        for (int i = 0; i < 3; i++) {
-            TextView b = chip(names[i], 12, CARD_OFF, Color.WHITE);
-            b.setPadding(dp(10), dp(6), dp(10), dp(6));
-            final Runnable act = acts[i];
+        int[] order = { 0, 3, 1, 2 };
+        for (int j = 0; j < 4; j++) {
+            int i = order[j];
+            TextView b = chip(NAMES[i], 12, CARD_OFF, Color.WHITE);
+            b.setPadding(dp(9), dp(6), dp(9), dp(6));
+            final Runnable act = toggleFor(i);
             b.setOnClickListener(v -> { haptic(v); act.run(); });
             miniBtn[i] = b;
-            mini.addView(b, wrap(i == 0 ? 2 : 5));
+            mini.addView(b, wrap(j == 0 ? 2 : 4));
         }
         TextView open = chip("\u2922", 14, BTN, Color.WHITE);
         open.setPadding(dp(9), dp(5), dp(9), dp(5));
         open.setOnClickListener(v -> { haptic(v); restorePanel(); });
-        mini.addView(open, wrap(5));
+        mini.addView(open, wrap(4));
         Arrays.fill(miniShown, -1);
 
         lpMini = overlayParams(panelLp.x, panelLp.y, ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -978,12 +1115,12 @@ public class TapService extends AccessibilityService {
             return;
         }
         mini.post(() -> keepOnScreen(mini, lpMini));
-        updateMini(new int[] { holdLevel(), enterLevel(), tapLevel() });
+        updateMini(levels());
     }
 
     private void updateMini(int[] lv) {
         if (mini == null) return;
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < 4; i++) {
             if (lv[i] == miniShown[i]) continue;
             miniShown[i] = lv[i];
             miniBtn[i].setBackground(rounded(lv[i] == 1 ? BTN_GREEN : (lv[i] == 2 ? 0xFFB26A00 : CARD_OFF), 12));
@@ -1023,6 +1160,8 @@ public class TapService extends AccessibilityService {
         final WindowManager.LayoutParams lp;
         final String kind;
         final int idx;
+        /** Baru (belum pernah disimpan) atau sudah digeser: hanya ini yang disimpan. */
+        boolean dirty;
 
         Marker(TextView v, WindowManager.LayoutParams lp, String kind, int idx) {
             this.v = v;
@@ -1037,7 +1176,7 @@ public class TapService extends AccessibilityService {
     private WindowManager.LayoutParams boxLp;
     private boolean markersVisible = false, panelHiddenForEdit = false;
     private LinearLayout toolbar;
-    private TextView tbHold, tbTap;
+    private TextView tbHold, tbTap, tbWalk;
 
     private void startEdit() {
         if (markersVisible) return;
@@ -1068,7 +1207,7 @@ public class TapService extends AccessibilityService {
         LinearLayout r = row();
         TextView l = text(11, TXT_SEC, false);
         l.setText(label);
-        l.setMinWidth(dp(96));
+        l.setMinWidth(dp(110));
         TextView minus = chip("\u2212", 13, BTN, Color.WHITE);
         minus.setMinWidth(dp(40));
         minus.setOnClickListener(v -> { haptic(v); stepCount(kind, -1); });
@@ -1105,9 +1244,12 @@ public class TapService extends AccessibilityService {
 
         tbHold = countRow(toolbar, "Titik tahan (H)", Prefs.HOLD);
         tbTap = countRow(toolbar, "Titik tap (A)", Prefs.TAP);
+        tbWalk = countRow(toolbar, "Joystick (J)", Prefs.WALK);
 
         TextView legend = text(10, TXT_SEC, false);
         legend.setText("H (ungu) = ditahan.  A (biru) = diketuk Auto tap.\n"
+                + "J (hijau tua) = tempat jempol mendarat di joystick, J\u2192 = arah jalan\n"
+                + "(makin jauh dari J = makin cepat).\n"
                 + "Kotak kuning: taruh di tempat tombol Enter Bunker muncul,\n"
                 + "tarik sudut kanan-bawah untuk ubah ukuran.");
         toolbar.addView(legend, fill(4));
@@ -1129,6 +1271,7 @@ public class TapService extends AccessibilityService {
         SharedPreferences sp = Prefs.get(this);
         tbHold.setText(String.valueOf(Prefs.count(sp, Prefs.HOLD)));
         tbTap.setText(String.valueOf(Prefs.count(sp, Prefs.TAP)));
+        tbWalk.setText(Prefs.count(sp, Prefs.WALK) > 0 ? "ada" : "0");
     }
 
     private void hideToolbar() {
@@ -1143,7 +1286,7 @@ public class TapService extends AccessibilityService {
         int before = Prefs.count(sp, kind);
         int after = Math.max(0, Math.min(Prefs.max(kind), before + dir));
         if (after == before) {
-            toast(dir > 0 ? "Maksimal " + Prefs.max(kind) + " titik." : "Sudah 0 titik (fitur ini tidak dipakai).");
+            toast(dir > 0 ? "Maksimal " + Prefs.max(kind) + "." : "Sudah 0 (fitur ini tidak dipakai).");
             return;
         }
         hideMarkers();
@@ -1154,11 +1297,11 @@ public class TapService extends AccessibilityService {
         showToolbar();
     }
 
-    private TextView makeMarker(String label, int color) {
+    private TextView makeMarker(String label, int color, float sp) {
         TextView t = new TextView(this);
         t.setText(label);
         t.setTextColor(Color.WHITE);
-        t.setTextSize(15);
+        t.setTextSize(sp);
         t.setTypeface(Typeface.DEFAULT_BOLD);
         t.setGravity(Gravity.CENTER);
         GradientDrawable d = new GradientDrawable();
@@ -1169,29 +1312,40 @@ public class TapService extends AccessibilityService {
         return t;
     }
 
+    private void addMarker(SharedPreferences sp, String kind, int idx, String label, int color, int defX, int defY, int size) {
+        TextView m = makeMarker(label, color, label.length() > 2 ? 13 : 15);
+        Point real = realSize();
+        // posisi tersimpan yang di luar layar (mis. layar diputar) ditarik ke tepi supaya selalu terlihat
+        int x = Math.max(0, Math.min(real.x - size, sp.getInt(Prefs.pk(kind, "mx", idx), defX)));
+        int y = Math.max(0, Math.min(real.y - size, sp.getInt(Prefs.pk(kind, "my", idx), defY)));
+        WindowManager.LayoutParams lp = overlayParams(x, y, size, size);
+        Marker mk = new Marker(m, lp, kind, idx);
+        mk.dirty = !sp.contains(Prefs.pk(kind, "mx", idx));
+        makeDraggable(m, m, lp, () -> { mk.dirty = true; saveMarker(mk); });
+        try {
+            wm.addView(m, lp);
+            markers.add(mk);
+        } catch (Exception ignored) { }
+    }
+
     private void showMarkers() {
         if (markersVisible || wm == null) return;
         SharedPreferences sp = Prefs.get(this);
         Point real = realSize();
         showBox(sp, real.x, real.y);
         int size = dp(50);
-        String[] kinds = { Prefs.HOLD, Prefs.TAP };
-        for (int k = 0; k < 2; k++) {
-            String kind = kinds[k];
-            boolean hold = k == 0;
-            for (int i = 0; i < Prefs.count(sp, kind); i++) {
-                TextView m = makeMarker((hold ? "H" : "A") + (i + 1), hold ? HOLD_COLOR : TAP_COLOR);
-                int defX = real.x / 4 + i * (size + dp(10));
-                int defY = real.y / 2 + (hold ? 0 : size + dp(16));
-                WindowManager.LayoutParams lp = overlayParams(
-                        sp.getInt(Prefs.pk(kind, "mx", i), defX), sp.getInt(Prefs.pk(kind, "my", i), defY), size, size);
-                Marker mk = new Marker(m, lp, kind, i);
-                makeDraggable(m, m, lp, () -> saveMarker(mk));
-                try {
-                    wm.addView(m, lp);
-                    markers.add(mk);
-                } catch (Exception ignored) { }
-            }
+        for (int i = 0; i < Prefs.count(sp, Prefs.HOLD); i++) {
+            addMarker(sp, Prefs.HOLD, i, "H" + (i + 1), HOLD_COLOR,
+                    real.x / 4 + i * (size + dp(10)), real.y / 2, size);
+        }
+        for (int i = 0; i < Prefs.count(sp, Prefs.TAP); i++) {
+            addMarker(sp, Prefs.TAP, i, "A" + (i + 1), TAP_COLOR,
+                    real.x / 4 + i * (size + dp(10)), real.y / 2 + size + dp(16), size);
+        }
+        if (Prefs.count(sp, Prefs.WALK) > 0) {
+            int jx = real.x / 6, jy = real.y * 2 / 3;
+            addMarker(sp, Prefs.WALK, 0, "J", WALK_COLOR, jx, jy, size);
+            addMarker(sp, Prefs.WALK, 1, "J\u2192", 0xCC26A69A, jx, jy - dp(80), size);
         }
         markersVisible = true;
         // titik baru langsung disimpan di posisi awalnya
@@ -1214,7 +1368,7 @@ public class TapService extends AccessibilityService {
 
     private void saveMarker(Marker mk) {
         View m = mk.v;
-        if (m == null || m.getWidth() == 0) return;
+        if (!mk.dirty || m == null || m.getWidth() == 0) return;
         int[] loc = new int[2];
         m.getLocationOnScreen(loc);
         Prefs.get(this).edit()

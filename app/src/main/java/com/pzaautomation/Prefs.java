@@ -117,19 +117,35 @@ public final class Prefs {
     public static final String AT_ALL = "at_all";
 
     // ------------------------------------------------------------------ titik H (tahan) / A (tap)
-    public static final String HOLD = "hold", TAP = "tap";
+    public static final String HOLD = "hold", TAP = "tap"; // WALK ada di bawah
 
     public static String pk(String kind, String field, int i) { return kind + "_" + field + "_" + i; }
 
     public static int count(SharedPreferences sp, String kind) {
-        boolean hold = HOLD.equals(kind);
-        int max = hold ? MAX_HOLD : MAX_TAP;
-        return Math.max(0, Math.min(max, sp.getInt(hold ? HOLD_COUNT : TAP_COUNT, 1)));
+        return Math.max(0, Math.min(max(kind), sp.getInt(countKey(kind), WALK.equals(kind) ? 0 : 1)));
     }
 
-    public static String countKey(String kind) { return HOLD.equals(kind) ? HOLD_COUNT : TAP_COUNT; }
+    public static String countKey(String kind) {
+        return HOLD.equals(kind) ? HOLD_COUNT : (TAP.equals(kind) ? TAP_COUNT : WALK_COUNT);
+    }
 
-    public static int max(String kind) { return HOLD.equals(kind) ? MAX_HOLD : MAX_TAP; }
+    public static int max(String kind) {
+        return HOLD.equals(kind) ? MAX_HOLD : (TAP.equals(kind) ? MAX_TAP : MAX_WALK);
+    }
+
+    // ------------------------------------------------------------------ joystick (Jalan)
+    /** J (idx 0) = tempat jempol mendarat, J→ (idx 1) = tempat jempol digeser (arah + kecepatan). */
+    public static final String WALK = "walk", WALK_COUNT = "walk_count";
+    public static final int MAX_WALK = 1;
+
+    /** {jx, jy, tx, ty} di layar, atau null kalau joystick belum diatur / dimatikan (0). */
+    public static int[] walk(SharedPreferences sp) {
+        if (count(sp, WALK) < 1) return null;
+        int jx = sp.getInt(pk(WALK, "x", 0), -1), jy = sp.getInt(pk(WALK, "y", 0), -1);
+        int tx = sp.getInt(pk(WALK, "x", 1), -1), ty = sp.getInt(pk(WALK, "y", 1), -1);
+        if (jx < 0 || jy < 0 || tx < 0 || ty < 0) return null;
+        return new int[] { jx, jy, tx, ty };
+    }
 
     /** Titik yang sudah diatur (koordinat layar). */
     public static List<int[]> points(SharedPreferences sp, String kind) {

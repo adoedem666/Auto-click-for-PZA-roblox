@@ -14,7 +14,7 @@ public class PanelTile extends TileService {
         super.onStartListening();
         Tile t = getQsTile();
         if (t != null) {
-            t.setState(State.holdOn || State.enterOn || State.tapOn ? Tile.STATE_ACTIVE : Tile.STATE_INACTIVE);
+            t.setState(State.holdOn || State.enterOn || State.tapOn || State.walkOn ? Tile.STATE_ACTIVE : Tile.STATE_INACTIVE);
             t.updateTile();
         }
     }

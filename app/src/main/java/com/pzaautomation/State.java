@@ -16,6 +16,9 @@ public final class State {
     public static volatile boolean holdOn = false;
     /** Auto Enter Bunker dinyalakan. */
     public static volatile boolean enterOn = false;
+    /** Jalan (joystick) dinyalakan. */
+    public static volatile boolean walkOn = false;
+    public static volatile String walkStatus = "";
     /** Auto tap dinyalakan. */
     public static volatile boolean tapOn = false;
     public static volatile String tapStatus = "";
@@ -66,7 +69,15 @@ public final class State {
         log("Auto tap " + (on ? "nyala" : "mati"));
     }
 
+    public static void setWalk(boolean on) {
+        if (walkOn == on) return;
+        walkOn = on;
+        walkStatus = "";
+        log("Jalan " + (on ? "nyala" : "mati"));
+    }
+
     public static void stopAll() {
+        setWalk(false);
         setHold(false);
         setEnter(false);
         setTap(false);
