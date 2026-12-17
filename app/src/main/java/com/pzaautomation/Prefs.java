@@ -95,17 +95,47 @@ public final class Prefs {
     /** Tetap menahan saat di dalam bunker (tombol merah Exit Bunker terlihat). */
     public static final String HOLD_INSIDE = "hold_inside";
 
-    public static String hk(String field, int i) { return "hold_" + field + "_" + i; }
+    public static String hk(String field, int i) { return pk(HOLD, field, i); }
 
-    public static int holdCount(SharedPreferences sp) {
-        return Math.max(0, Math.min(MAX_HOLD, sp.getInt(HOLD_COUNT, 1)));
-    }
+    public static int holdCount(SharedPreferences sp) { return count(sp, HOLD); }
 
     /** Titik tahan yang sudah diatur (koordinat layar). */
-    public static List<int[]> holdPoints(SharedPreferences sp) {
+    public static List<int[]> holdPoints(SharedPreferences sp) { return points(sp, HOLD); }
+
+    // ------------------------------------------------------------------ Auto tap
+    public static final int MAX_TAP = 5;
+    public static final String TAP_COUNT = "tap_count";
+    /** Auto tap: jarak antar ketukan (ms). */
+    public static final String AT_EVERY = "at_every";
+    public static final int D_AT_EVERY = 200;
+    public static final int[] AT_EVERY_STEPS = { 50, 80, 100, 150, 200, 250, 300, 400, 500, 750, 1000, 1500, 2000 };
+    /** Auto tap: lama tiap tekanan (ms). */
+    public static final String AT_PRESS = "at_press";
+    public static final int D_AT_PRESS = 80;
+    public static final int[] AT_PRESS_STEPS = { 20, 30, 50, 80, 100, 120, 150, 200, 300 };
+    /** Auto tap: semua titik bersamaan (true) atau satu per satu bergantian (false). */
+    public static final String AT_ALL = "at_all";
+
+    // ------------------------------------------------------------------ titik H (tahan) / A (tap)
+    public static final String HOLD = "hold", TAP = "tap";
+
+    public static String pk(String kind, String field, int i) { return kind + "_" + field + "_" + i; }
+
+    public static int count(SharedPreferences sp, String kind) {
+        boolean hold = HOLD.equals(kind);
+        int max = hold ? MAX_HOLD : MAX_TAP;
+        return Math.max(0, Math.min(max, sp.getInt(hold ? HOLD_COUNT : TAP_COUNT, 1)));
+    }
+
+    public static String countKey(String kind) { return HOLD.equals(kind) ? HOLD_COUNT : TAP_COUNT; }
+
+    public static int max(String kind) { return HOLD.equals(kind) ? MAX_HOLD : MAX_TAP; }
+
+    /** Titik yang sudah diatur (koordinat layar). */
+    public static List<int[]> points(SharedPreferences sp, String kind) {
         List<int[]> out = new ArrayList<>();
-        for (int i = 0; i < holdCount(sp); i++) {
-            int x = sp.getInt(hk("x", i), -1), y = sp.getInt(hk("y", i), -1);
+        for (int i = 0; i < count(sp, kind); i++) {
+            int x = sp.getInt(pk(kind, "x", i), -1), y = sp.getInt(pk(kind, "y", i), -1);
             if (x >= 0 && y >= 0) out.add(new int[] { x, y });
         }
         return out;
@@ -115,6 +145,8 @@ public final class Prefs {
     public static final String PANEL_SHOWN = "panel_shown";
     public static final String PANEL_X = "panel_x", PANEL_Y = "panel_y";
     public static final String PANEL_MIN = "panel_min";
+    /** Bagian "Atur waktu" di panel terbuka. */
+    public static final String PANEL_TIMES = "panel_times";
 
     /** Langkah berikutnya untuk tombol - / + (benar juga kalau nilai di antara dua langkah). */
     public static int step(int[] steps, int cur, int dir) {

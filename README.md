@@ -1,19 +1,21 @@
 # PZAautomation (Android / LDPlayer 9)
 
-Two things, nothing else. Both run on their own; you don't touch LDPlayer while they run, and your PC keyboard and mouse aren't used. No root.
+Three things, nothing else. They run on their own; you don't touch LDPlayer while they run, and your PC keyboard and mouse aren't used. No root.
 
 | Feature | What it does |
 |---|---|
 | **Auto hold** | Keeps a finger pressed on points **H1..H5**, like a real finger held down. Use 0 to 5 points (0 = not used). Option: keep holding inside the bunker, or let go when the red Exit Bunker button is visible. |
 | **Auto Enter Bunker** | Watches a yellow box where the Enter Bunker button appears. When a **bright green** button is there, the pattern of the text inside it is compared with the samples you saved, so the green **Revive** button on the death screen is not tapped. If it's Enter Bunker, it taps the left part of the button (so the touch mark doesn't cover the text). While it stays visible, it taps again. Zombies (dull green) don't count. |
+| **Auto tap** | Taps points **A1..A5** over and over (0 to 5 points). One after another (A1, A2, ...) or all at once. Default: every **200 ms**, **80 ms** press. Never pauses; an Enter Bunker tap always goes first. |
 
-Tapping and holding share one gesture engine, so the hold doesn't let go when Enter Bunker is tapped.
+Tapping and holding share one gesture engine, so the hold doesn't let go when something is tapped.
 
 ## Settings (easy to change)
 
 On the floating panel, with **− / +** (saved instantly):
 
 - **Lama tap** (tap length): default **120 ms**, so the tap registers even when FPS drops.
+- **Tap: tiap / lama tekan** (auto tap interval / press) and **one after another / all at once**. The timing section can be folded so the panel stays short.
 - **Ulang tiap** (retry): default **300 ms** while the button is still green. A retry only happens after 2 fresh green screenshots since the last tap, so an old image can't make it tap the red Exit button.
 
 In the app: minimum match with the Enter sample (default 75%), check interval (default 80 ms), green threshold (default 10% of the box), flipped image, and hold inside the bunker.
@@ -23,11 +25,11 @@ In the app: minimum match with the Enter sample (default 75%), check interval (d
 1. Install the APK. The package name is new (`com.pzaautomation`), so the old **Bunker Helper** app is a separate app: uninstall it.
 2. Open PZAautomation and turn on the accessibility service **"PZAautomation (ketuk otomatis)"**.
 3. Tap **Tampilkan panel di atas game** and open Roblox.
-4. On the panel, tap **Atur posisi**: use − / + titik for the number of hold points, drag **H1..H5** where they should be held, and move or resize the **yellow box** over where the Enter Bunker button appears (a bit bigger than the button is fine). Tap **Selesai**.
+4. On the panel, tap **Atur posisi**: use − / + titik for the number of hold points, drag **H1..H5** (purple, held) and **A1..A5** (blue, auto tap) into place, and move or resize the **yellow box** over where the Enter Bunker button appears (a bit bigger than the button is fine). Tap **Selesai**.
 5. Save the button samples from the panel: when **Enter Bunker** is showing inside the yellow box, tap **Simpan Enter** (required). When you die and **Revive** shows, tap **Simpan Revive** (recommended). This is a one-time step; the samples stay saved. Matching is not text reading, it's just a tiny pattern compare, so it adds no noticeable load.
-6. Tap the **Auto hold** and **Enter Bunker** cards to turn them on. The first time Enter Bunker is turned on, Android asks for screen capture once per session: allow it.
+6. Tap the **Hold**, **Enter** and **Tap** cards to turn them on. The first time Enter Bunker is turned on, Android asks for screen capture once per session: allow it.
 
-Card colours: green = running, orange = waiting, grey = off. **—** shrinks the panel to a small dot bar (tap it to open again, drag to move). **✕** stops everything.
+Card colours: green = running, orange = waiting, grey = off. **—** shrinks the panel to a small bar: tap **Hold / Enter / Tap** on it to turn each on or off, **⤢** opens the panel, drag **⠇** to move it. **✕** stops everything.
 
 The app's **Cek kotak** section shows what the box sees (green % / red %, how much it looks like Enter / Revive) for checking the box position.
 

@@ -16,6 +16,10 @@ public final class State {
     public static volatile boolean holdOn = false;
     /** Auto Enter Bunker dinyalakan. */
     public static volatile boolean enterOn = false;
+    /** Auto tap dinyalakan. */
+    public static volatile boolean tapOn = false;
+    public static volatile String tapStatus = "";
+    public static volatile int tapCount = 0;
 
     public static volatile String holdStatus = "";
     public static volatile String enterStatus = "";
@@ -50,9 +54,18 @@ public final class State {
         log("Auto Enter Bunker " + (on ? "nyala" : "mati"));
     }
 
+    public static void setTap(boolean on) {
+        if (tapOn == on) return;
+        tapOn = on;
+        tapStatus = "";
+        if (on) tapCount = 0;
+        log("Auto tap " + (on ? "nyala" : "mati"));
+    }
+
     public static void stopAll() {
         setHold(false);
         setEnter(false);
+        setTap(false);
     }
 
     public static long now() { return SystemClock.uptimeMillis(); }

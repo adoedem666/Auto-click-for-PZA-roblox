@@ -37,7 +37,7 @@ public class MainActivity extends Activity {
     private SharedPreferences sp;
     private final Handler h = new Handler(Looper.getMainLooper());
 
-    private TextView crashWarn, holdLine, enterLine, captureLine, stepA11y, stepNotif, a11yBtn, notifBtn;
+    private TextView crashWarn, holdLine, enterLine, tapLine, captureLine, stepA11y, stepNotif, a11yBtn, notifBtn;
     private TextView boxInfo, logText, errText, refLine;
     private LinearLayout setupCard;
     private ImageView boxImage;
@@ -84,6 +84,8 @@ public class MainActivity extends Activity {
         holdLine.setPadding(0, dp(6), 0, 0);
         enterLine = text(st, "", 14, TXT, false);
         enterLine.setPadding(0, dp(4), 0, 0);
+        tapLine = text(st, "", 14, TXT, false);
+        tapLine.setPadding(0, dp(4), 0, 0);
         captureLine = text(st, "", 12, MUTED, false);
         captureLine.setPadding(0, dp(6), 0, 0);
 
@@ -92,9 +94,9 @@ public class MainActivity extends Activity {
         show.setPadding(dp(12), dp(14), dp(12), dp(14));
         root.addView(show, fillLp(12));
         root.addView(chip("Hentikan semua", BTN, v -> stopAll()), fillLp(8));
-        text(root, "Di panel: ketuk kartu \"Auto hold\" / \"Enter Bunker\" untuk nyala / mati. \"Atur posisi\" untuk "
-                + "menaruh titik tahan (H) dan kotak kuning di tempat tombol Enter Bunker muncul. Tombol — mengecilkan "
-                + "panel jadi bar titik (ketuk untuk membuka lagi, geser untuk memindahkan).", 12, MUTED, false)
+        text(root, "Di panel: ketuk kartu Hold / Enter / Tap untuk nyala / mati. \"Atur posisi\" untuk menaruh titik tahan (H), "
+                + "titik tap (A), dan kotak kuning di tempat tombol Enter Bunker muncul. Tombol — mengecilkan panel jadi "
+                + "bar kecil: ketuk Hold / Enter / Tap di bar untuk nyala / mati, ⤢ membuka panel, ⠇ untuk menggeser.", 12, MUTED, false)
                 .setPadding(dp(2), dp(8), dp(2), 0);
 
         // ---------------------------------------------------------- persiapan
@@ -163,10 +165,19 @@ public class MainActivity extends Activity {
         LinearLayout hold = card(root, 14);
         text(hold, "Auto hold", 16, TXT, true);
         text(hold, "Menahan titik H1..H5 seperti jari yang terus menekan. Jumlah titik (0–5) diatur di panel: "
-                + "\"Atur posisi\" > − / + titik. 0 titik = Auto hold tidak dipakai.", 12, MUTED, false)
+                + "\"Atur posisi\" > Titik tahan (H). 0 titik = Auto hold tidak dipakai.", 12, MUTED, false)
                 .setPadding(0, dp(4), 0, 0);
         toggle(hold, "Tetap menahan di dalam bunker", "Mati = tahanan dilepas saat tombol merah Exit Bunker terlihat "
                 + "(butuh Auto Enter Bunker menyala agar bisa melihatnya).", Prefs.HOLD_INSIDE, true);
+
+        // ---------------------------------------------------------- Auto tap
+        LinearLayout at = card(root, 14);
+        text(at, "Auto tap", 16, TXT, true);
+        text(at, "Mengetuk titik A1..A5 terus-menerus. Jumlah titik (0\u20135) diatur di panel: \"Atur posisi\" > "
+                + "Titik tap (A). Ketukan Enter Bunker selalu didahulukan.", 12, MUTED, false).setPadding(0, dp(4), 0, 0);
+        stepper(at, "Ketuk tiap", "Jarak antar ketukan.", Prefs.AT_EVERY, Prefs.D_AT_EVERY, Prefs.AT_EVERY_STEPS, " ms");
+        stepper(at, "Lama tekan", "Lebih lama = lebih pasti terbaca saat FPS turun.", Prefs.AT_PRESS, Prefs.D_AT_PRESS, Prefs.AT_PRESS_STEPS, " ms");
+        toggle(at, "Semua titik bersamaan", "Mati = satu per satu bergantian (A1, A2, ...).", Prefs.AT_ALL, false);
 
         // ---------------------------------------------------------- cek kotak
         LinearLayout chk = card(root, 14);
@@ -263,6 +274,9 @@ public class MainActivity extends Activity {
         else e = "ON — " + State.enterStatus + "  (" + State.enterTaps + "x ketuk)";
         enterLine.setText("●  Auto Enter Bunker: " + e);
         enterLine.setTextColor(State.enterOn ? (State.capturing ? GREEN_T : ORANGE_T) : SEC);
+        tapLine.setText("\u25CF  Auto tap: " + (State.tapOn ? "ON \u2014 " + State.tapStatus + "  (" + State.tapCount + "x)" : "OFF")
+                + "   (" + Prefs.points(sp, Prefs.TAP).size() + " titik)");
+        tapLine.setTextColor(State.tapOn ? GREEN_T : SEC);
         boolean boxSet = sp.getInt(Prefs.BOX_W, 0) >= 10;
         captureLine.setText("Rekam layar: " + (State.capturing ? "aktif" : "mati")
                 + "  ·  Kotak: " + (boxSet ? "sudah diatur" : "belum diatur"));
