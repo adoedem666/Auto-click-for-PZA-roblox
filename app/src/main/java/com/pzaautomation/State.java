@@ -39,9 +39,13 @@ public final class State {
     /** Gambar kotak terakhir (untuk dicek di aplikasi). */
     public static volatile android.graphics.Bitmap boxPreview = null;
 
+    /** Berapa kali tahanan terpotong sejak Auto hold dinyalakan. */
+    public static volatile int holdCuts = 0;
+
     public static void setHold(boolean on) {
         if (holdOn == on) return;
         holdOn = on;
+        if (on) holdCuts = 0;
         holdStatus = "";
         log("Auto hold " + (on ? "nyala" : "mati"));
     }

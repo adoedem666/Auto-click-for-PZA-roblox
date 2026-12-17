@@ -45,7 +45,8 @@ public class TapService extends AccessibilityService {
 
     public static volatile TapService instance;
 
-    private static final long HOLD_SEG = 100;          // panjang satu potongan jari ditahan (ms); ketukan menunggu paling lama segini
+    private static final long HOLD_SEG = 200;          // panjang satu potongan jari ditahan (ms), sama seperti versi lama
+    private static final long HOLD_RETRY_MS = 300;      // gagal dikirim / tidak ada jawaban: coba tahan lagi setelah ini
     private static final long HOLD_BACKOFF_MS = 2000;   // tahanan terpotong: tunggu sebelum menahan lagi
 
     // warna
@@ -167,7 +168,7 @@ public class TapService extends AccessibilityService {
         return true;
     }
 
-    /** 1 = selesai, 0 = terpotong, -1 = gagal dikirim. */
+    /** 1 = selesai, 0 = dibatalkan Android, -1 = gagal dikirim, -2 = tidak ada jawaban (habis waktu). */
     private int dispatchWait(GestureDescription g, long timeoutMs) throws InterruptedException {
         final CountDownLatch latch = new CountDownLatch(1);
         final int[] res = { 0 };
@@ -181,7 +182,7 @@ public class TapService extends AccessibilityService {
             } catch (Exception ignored) { }
             if (!sent) { res[0] = -1; latch.countDown(); }
         });
-        if (!latch.await(timeoutMs, TimeUnit.MILLISECONDS)) return 0;
+        if (!latch.await(timeoutMs, TimeUnit.MILLISECONDS)) return -2;
         return res[0];
     }
 
@@ -239,10 +240,20 @@ public class TapService extends AccessibilityService {
                     contPts = want;
                     if (tap != null) tap.finish(true);
                 } else {
+                    boolean wasHolding = cont != null;
                     cont = null;
                     contPts = null;
                     if (tap != null) tap.finish(false);
-                    if (holdN > 0 && r == 0) holdBackoffUntil = State.now() + HOLD_BACKOFF_MS;
+                    if (holdN > 0) {
+                        State.holdCuts++;
+                        String why = r == 0 ? "dibatalkan Android" : (r == -1 ? "gagal dikirim" : "tidak ada jawaban");
+                        String what = tap == null ? "hold saja" : "hold + ketukan " + tap.pts.length + " titik";
+                        State.log("Hold terpotong #" + State.holdCuts + ": " + why + " (" + what + ", "
+                                + (wasHolding ? "lanjutan" : "awal tahan") + ")");
+                        // hanya pembatalan yang mungkin karena sentuhan Anda: beri jalan 2 detik.
+                        // gagal kirim / habis waktu bukan sentuhan: coba lagi sebentar lagi.
+                        holdBackoffUntil = State.now() + (r == 0 ? HOLD_BACKOFF_MS : HOLD_RETRY_MS);
+                    }
                 }
             } catch (InterruptedException e) {
                 break;
@@ -275,7 +286,8 @@ public class TapService extends AccessibilityService {
                         State.holdStatus = "terpotong, menahan lagi sebentar lagi";
                         want = pts.toArray(new int[0][]);
                     } else {
-                        State.holdStatus = "menahan " + pts.size() + " titik";
+                        State.holdStatus = "menahan " + pts.size() + " titik"
+                                + (State.holdCuts > 0 ? " (terpotong " + State.holdCuts + "x)" : "");
                         want = pts.toArray(new int[0][]);
                     }
                 }
