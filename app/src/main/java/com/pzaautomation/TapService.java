@@ -168,38 +168,127 @@ public class TapService extends AccessibilityService {
         return true;
     }
 
-    /** 1 = selesai, 0 = dibatalkan Android, -1 = gagal dikirim, -2 = tidak ada jawaban (habis waktu). */
-    private int dispatchWait(GestureDescription g, long timeoutMs) throws InterruptedException {
-        final CountDownLatch latch = new CountDownLatch(1);
-        final int[] res = { 0 };
+    /** Gerakan yang sudah dikirim. res: 1 = selesai, 0 = dibatalkan Android, -1 = gagal dikirim, -3 = masih jalan. */
+    private static final class Live {
+        final CountDownLatch done = new CountDownLatch(1);
+        volatile int res = -3;
+        /** Dibatalkan oleh gerakan kita sendiri yang lebih baru (bukan sentuhan Anda). */
+        volatile boolean superseded = false;
+
+        boolean ended() { return done.getCount() == 0; }
+    }
+
+    private Live dispatchAsync(GestureDescription g) {
+        final Live h = new Live();
         main.post(() -> {
             boolean sent = false;
             try {
                 sent = dispatchGesture(g, new GestureResultCallback() {
-                    @Override public void onCompleted(GestureDescription d) { res[0] = 1; latch.countDown(); }
-                    @Override public void onCancelled(GestureDescription d) { res[0] = 0; latch.countDown(); }
+                    @Override public void onCompleted(GestureDescription d) { h.res = 1; h.done.countDown(); }
+                    @Override public void onCancelled(GestureDescription d) { h.res = 0; h.done.countDown(); }
                 }, null);
             } catch (Exception ignored) { }
-            if (!sent) { res[0] = -1; latch.countDown(); }
+            if (!sent) { h.res = -1; h.done.countDown(); }
         });
-        if (!latch.await(timeoutMs, TimeUnit.MILLISECONDS)) return -2;
-        return res[0];
+        return h;
     }
 
-    /**
-     * Android membatalkan gerakan yang sedang berjalan setiap kali gerakan baru dikirim.
-     * Jadi jari yang ditahan diteruskan potongan demi potongan, dan ketukan ikut dalam potongan yang sama
-     * sebagai jari tambahan. Dengan begitu tahanan tidak lepas saat mengetuk.
-     */
+    /** 1 = selesai, 0 = dibatalkan Android, -1 = gagal dikirim, -2 = tidak ada jawaban (habis waktu). */
+    private int dispatchWait(GestureDescription g, long timeoutMs) throws InterruptedException {
+        Live h = dispatchAsync(g);
+        if (!h.done.await(timeoutMs, TimeUnit.MILLISECONDS)) return -2;
+        return h.res;
+    }
+
+    /** Mode tekan lama: HP ini membatalkan tahanan bersambung, jadi tahan = satu tekanan panjang. */
+    volatile boolean longMode = false;
+    private static final int CONT_FAILS_TO_SWITCH = 3;
+
+    private int[][] capHold(int[][] want, int maxStrokes) {
+        if (want != null && State.now() < holdBackoffUntil) want = null;
+        if (want != null && want.length > maxStrokes - 1) want = Arrays.copyOf(want, maxStrokes - 1);
+        return want;
+    }
+
+    private void addTapStrokes(GestureDescription.Builder b, TapReq tap, int room) {
+        for (int i = 0; i < tap.pts.length && i < Math.max(1, room); i++) {
+            b.addStroke(new GestureDescription.StrokeDescription(pathAt(tap.pts[i][0], tap.pts[i][1]), 0, tap.dur));
+        }
+    }
+
+    private void logCut(int r, TapReq tap, String how) {
+        State.holdCuts++;
+        String why = r == 0 ? "dibatalkan Android" : (r == -1 ? "gagal dikirim" : "tidak ada jawaban");
+        String what = tap == null ? "hold saja" : "hold + ketukan " + tap.pts.length + " titik";
+        State.log("Hold terpotong #" + State.holdCuts + ": " + why + " (" + what + ", " + how + ")");
+    }
+
     private void gestureLoop() {
+        int maxStrokes = Math.max(2, GestureDescription.getMaxStrokeCount());
+        // --- mode bersambung
         GestureDescription.StrokeDescription[] cont = null;
         int[][] contPts = null;
-        int maxStrokes = Math.max(2, GestureDescription.getMaxStrokeCount());
+        int pieces = 0, firstContFails = 0;
+        // --- mode tekan lama
+        Live live = null;
+        int[][] livePts = null;
+        long longSeg = Math.max(1000, Math.min(30000, GestureDescription.getMaxGestureDuration() - 500));
+
         while (alive) {
             try {
-                int[][] want = holdWant;
-                if (want != null && State.now() < holdBackoffUntil) want = null;
-                if (want != null && want.length > maxStrokes - 1) want = Arrays.copyOf(want, maxStrokes - 1);
+                int[][] want = capHold(holdWant, maxStrokes);
+
+                if (longMode) {
+                    // ---------------------------------------------------------- tekan lama
+                    if (cont != null) { cont = null; contPts = null; }
+                    if (live != null && live.ended()) {
+                        if (live.res == 0 && !live.superseded) {
+                            logCut(0, null, "tekan lama");
+                            holdBackoffUntil = State.now() + HOLD_BACKOFF_MS;
+                        } else if (live.res == -1) {
+                            logCut(-1, null, "tekan lama");
+                            holdBackoffUntil = State.now() + HOLD_RETRY_MS;
+                        }
+                        live = null;
+                        livePts = null;
+                        continue;
+                    }
+                    if (want == null) {
+                        if (live != null) {
+                            // lepas: gerakan baru membatalkan tekanan lama (jari diangkat)
+                            live.superseded = true;
+                            GestureDescription.Builder b = new GestureDescription.Builder();
+                            b.addStroke(new GestureDescription.StrokeDescription(pathAt(livePts[0][0], livePts[0][1]), 0, 1));
+                            dispatchWait(b.build(), 1500);
+                            live = null;
+                            livePts = null;
+                            continue;
+                        }
+                        TapReq tap = tapQ.pollFirst(100, TimeUnit.MILLISECONDS);
+                        if (tap == null) continue;
+                        GestureDescription.Builder b = new GestureDescription.Builder();
+                        addTapStrokes(b, tap, maxStrokes);
+                        tap.finish(dispatchWait(b.build(), tap.dur + 1500) == 1);
+                        continue;
+                    }
+                    TapReq tap = (live == null || !samePts(want, livePts))
+                            ? tapQ.pollFirst() : tapQ.pollFirst(100, TimeUnit.MILLISECONDS);
+                    if (live != null && samePts(want, livePts) && tap == null) continue;
+                    // tekan lagi (baru / titik berubah / ada ketukan): gerakan baru = tahan + ketukan sekaligus
+                    GestureDescription.Builder b = new GestureDescription.Builder();
+                    for (int[] p : want) b.addStroke(new GestureDescription.StrokeDescription(pathAt(p[0], p[1]), 0, longSeg));
+                    if (tap != null) addTapStrokes(b, tap, maxStrokes - want.length);
+                    if (live != null) live.superseded = true;
+                    live = dispatchAsync(b.build());
+                    livePts = want;
+                    if (tap != null) {
+                        Thread.sleep(tap.dur + 30);
+                        tap.finish(!live.ended() || live.res == 1);
+                    }
+                    continue;
+                }
+
+                // -------------------------------------------------------------- bersambung
                 if (cont != null && !samePts(want, contPts)) {
                     // lepas jari yang sedang menahan
                     GestureDescription.Builder b = new GestureDescription.Builder();
@@ -227,15 +316,14 @@ public class TapService extends AccessibilityService {
                             : new GestureDescription.StrokeDescription(p, 0, seg, true);
                     b.addStroke(next[i]);
                 }
-                if (tap != null) {
-                    int room = Math.max(1, maxStrokes - holdN);
-                    for (int i = 0; i < tap.pts.length && i < room; i++) {
-                        b.addStroke(new GestureDescription.StrokeDescription(pathAt(tap.pts[i][0], tap.pts[i][1]), 0, tap.dur));
-                    }
-                }
+                if (tap != null) addTapStrokes(b, tap, maxStrokes - holdN);
 
                 int r = dispatchWait(b.build(), seg + 1500);
                 if (r == 1) {
+                    if (holdN > 0) {
+                        if (cont != null) firstContFails = 0; // lanjutan berhasil: cara ini jalan di HP ini
+                        pieces = cont != null ? pieces + 1 : 1;
+                    }
                     cont = next;
                     contPts = want;
                     if (tap != null) tap.finish(true);
@@ -245,15 +333,19 @@ public class TapService extends AccessibilityService {
                     contPts = null;
                     if (tap != null) tap.finish(false);
                     if (holdN > 0) {
-                        State.holdCuts++;
-                        String why = r == 0 ? "dibatalkan Android" : (r == -1 ? "gagal dikirim" : "tidak ada jawaban");
-                        String what = tap == null ? "hold saja" : "hold + ketukan " + tap.pts.length + " titik";
-                        State.log("Hold terpotong #" + State.holdCuts + ": " + why + " (" + what + ", "
-                                + (wasHolding ? "lanjutan" : "awal tahan") + ")");
-                        // hanya pembatalan yang mungkin karena sentuhan Anda: beri jalan 2 detik.
-                        // gagal kirim / habis waktu bukan sentuhan: coba lagi sebentar lagi.
-                        holdBackoffUntil = State.now() + (r == 0 ? HOLD_BACKOFF_MS : HOLD_RETRY_MS);
+                        logCut(r, tap, wasHolding ? "lanjutan" : "awal tahan");
+                        if (r == 0 && wasHolding && pieces == 1) firstContFails++; else firstContFails = 0;
+                        if (firstContFails >= CONT_FAILS_TO_SWITCH) {
+                            longMode = true;
+                            holdBackoffUntil = 0;
+                            State.log("Hold: perangkat ini memotong tahanan bersambung, pindah ke mode tekan lama");
+                        } else {
+                            // hanya pembatalan yang mungkin karena sentuhan Anda: beri jalan 2 detik.
+                            // gagal kirim / habis waktu bukan sentuhan: coba lagi sebentar lagi.
+                            holdBackoffUntil = State.now() + (r == 0 ? HOLD_BACKOFF_MS : HOLD_RETRY_MS);
+                        }
                     }
+                    pieces = 0;
                 }
             } catch (InterruptedException e) {
                 break;
@@ -261,8 +353,16 @@ public class TapService extends AccessibilityService {
                 CrashLog.note(this, "gerakan", e);
                 cont = null;
                 contPts = null;
+                live = null;
+                livePts = null;
                 try { Thread.sleep(200); } catch (InterruptedException ie) { break; }
             }
+        }
+        if (live != null && !live.ended()) {
+            // layanan berhenti: angkat jari
+            GestureDescription.Builder b = new GestureDescription.Builder();
+            b.addStroke(new GestureDescription.StrokeDescription(pathAt(livePts[0][0], livePts[0][1]), 0, 1));
+            dispatchAsync(b.build());
         }
         TapReq t;
         while ((t = tapQ.poll()) != null) t.finish(false);
@@ -286,7 +386,7 @@ public class TapService extends AccessibilityService {
                         State.holdStatus = "terpotong, menahan lagi sebentar lagi";
                         want = pts.toArray(new int[0][]);
                     } else {
-                        State.holdStatus = "menahan " + pts.size() + " titik"
+                        State.holdStatus = "menahan " + pts.size() + " titik" + (longMode ? " (tekan lama)" : "")
                                 + (State.holdCuts > 0 ? " (terpotong " + State.holdCuts + "x)" : "");
                         want = pts.toArray(new int[0][]);
                     }

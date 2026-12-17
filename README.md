@@ -10,6 +10,8 @@ Three things, nothing else. They run on their own; you don't touch LDPlayer whil
 
 Tapping and holding share one gesture engine, so the hold doesn't let go when something is tapped.
 
+**Hold modes (automatic):** the hold first tries a chained press (the finger stays down while taps happen). Some devices (seen on a Xiaomi phone and in LDPlayer) cancel a chained press right away. If that happens 3 times in a row, the app switches to **long-press mode** for that session: one plain press of up to 30 s, pressed again when it ends. In this mode an Enter Bunker or auto tap lifts the hold for a split second and presses it again. The Hold card shows "(tekan lama)" when this mode is on, and the log records the switch.
+
 ## Settings (easy to change)
 
 On the floating panel, with **− / +** (saved instantly):
