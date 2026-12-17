@@ -20,9 +20,9 @@ public final class Prefs {
     public static final int D_TAP_MS = 120;
     public static final int[] TAP_STEPS = { 30, 50, 80, 100, 120, 150, 200, 250, 300, 400, 500 };
 
-    /** Selama tombol masih hijau, ketuk lagi setiap (ms). */
+    /** Jeda wajib setelah setiap ketukan Enter Bunker; selama tombol masih terlihat, ketuk lagi setiap (ms). */
     public static final String RETRY_MS = "retry_ms";
-    public static final int D_RETRY_MS = 300;
+    public static final int D_RETRY_MS = 1000;
     public static final int[] RETRY_STEPS = { 100, 150, 200, 250, 300, 400, 500, 750, 1000, 1500, 2000 };
 
     /** Periksa kotak setiap (ms). */

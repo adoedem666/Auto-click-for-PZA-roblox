@@ -155,7 +155,7 @@ public class MainActivity extends Activity {
             State.log("Contoh Revive dihapus");
         }), wrapLp(6));
         stepper(ent, "Lama tap", "Lebih lama = lebih pasti terbaca saat FPS turun.", Prefs.TAP_MS, Prefs.D_TAP_MS, Prefs.TAP_STEPS, " ms");
-        stepper(ent, "Ketuk lagi tiap", "Selama tombol masih hijau.", Prefs.RETRY_MS, Prefs.D_RETRY_MS, Prefs.RETRY_STEPS, " ms");
+        stepper(ent, "Ketuk lagi tiap", "Jeda wajib setelah setiap ketukan (juga kalau tombol berkedip), supaya tidak mengenai Exit Bunker.", Prefs.RETRY_MS, Prefs.D_RETRY_MS, Prefs.RETRY_STEPS, " ms");
         stepper(ent, "Periksa kotak tiap", "Lebih kecil = lebih cepat bereaksi, sedikit lebih berat.", Prefs.CHECK_MS, Prefs.D_CHECK_MS, Prefs.CHECK_STEPS, " ms");
         stepper(ent, "Kemiripan minimal", "Seberapa mirip dengan contoh Enter supaya diketuk.", Prefs.MIN_MATCH, Prefs.D_MIN_MATCH, Prefs.MATCH_STEPS, " %");
         stepper(ent, "Batas hijau", "Bagian kotak yang harus hijau terang supaya dianggap tombol.", Prefs.GREEN_PCT, Prefs.D_GREEN_PCT, Prefs.GREEN_STEPS, " %");

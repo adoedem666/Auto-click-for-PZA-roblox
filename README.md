@@ -16,7 +16,7 @@ On the floating panel, with **− / +** (saved instantly):
 
 - **Lama tap** (tap length): default **120 ms**, so the tap registers even when FPS drops.
 - **Tap: tiap / lama tekan** (auto tap interval / press) and **one after another / all at once**. The timing section can be folded so the panel stays short.
-- **Ulang tiap** (retry): default **300 ms** while the button is still green. A retry only happens after 2 fresh green screenshots since the last tap, so an old image can't make it tap the red Exit button.
+- **Ulang tiap** (retry / cooldown): default **1000 ms**. After any Enter Bunker tap, the app waits at least this long before tapping again, even if the button flickers (Roblox darkens a pressed button, and on fast phones that looked like the button disappearing and coming back, so the next tap hit Exit Bunker). A retry on the same appearance also needs 2 fresh frames that still show Enter Bunker.
 
 In the app: minimum match with the Enter sample (default 75%), check interval (default 80 ms), green threshold (default 10% of the box), flipped image, and hold inside the bunker.
 

@@ -465,10 +465,12 @@ public class CaptureService extends Service {
                 } else {
                     long now = State.now();
                     int retryMs = Math.max(50, sp.getInt(Prefs.RETRY_MS, Prefs.D_RETRY_MS));
-                    // ketukan pertama langsung; ketukan ulang hanya kalau sudah lewat "Ulang tiap" DAN
-                    // gambar-gambar BARU setelah ketukan masih Enter Bunker (gambar lama tidak dipercaya)
-                    boolean tapNow = !appearanceTapped
-                            || (now - lastTapAt >= retryMs && freshGreenSinceTap >= FRESH_FRAMES);
+                    // "Ulang tiap" = jeda wajib setelah SETIAP ketukan, juga kalau tombolnya sempat berkedip
+                    // (Roblox menggelapkan tombol saat ditekan, lalu hijau lagi sebelum server menggantinya
+                    // jadi Exit Bunker: tanpa jeda ini ketukan berikutnya mengenai Exit Bunker).
+                    // Ketukan ulang pada kemunculan yang sama juga butuh 2 gambar BARU yang masih Enter Bunker.
+                    boolean cooled = now - lastTapAt >= retryMs;
+                    boolean tapNow = cooled && (!appearanceTapped || freshGreenSinceTap >= FRESH_FRAMES);
                     if (tapNow) {
                         int x = Math.round(tapCx * realW / capW), y = Math.round(tapCy * realH / capH);
                         int tapMs = Math.max(1, sp.getInt(Prefs.TAP_MS, Prefs.D_TAP_MS));
@@ -482,7 +484,7 @@ public class CaptureService extends Service {
                         freshGreenSinceTap = 0;
                         State.enterStatus = "Enter terlihat, mengetuk";
                     } else {
-                        State.enterStatus = "masih terlihat, ketuk lagi";
+                        State.enterStatus = cooled ? "masih terlihat, ketuk lagi" : "jeda setelah ketukan";
                     }
                 }
             } catch (InterruptedException e) {
