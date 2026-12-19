@@ -49,6 +49,7 @@ public class TapService extends AccessibilityService {
     public static volatile TapService instance;
 
     private static final long HOLD_SEG = 200;          // panjang satu potongan jari ditahan (mode bersambung)
+    private static final long HOLD_BACKOFF_MS = 2000;   // tahanan dibatalkan (mungkin sentuhan Anda): tunggu sebelum menahan lagi
     private static final long HOLD_RETRY_MS = 300;      // gagal dikirim / tidak ada jawaban: coba lagi setelah ini
     private static final long SLIDE_MS = 30;            // lama jempol joystick bergeser dari J ke J→ (dulu 60)
     private static final int CONT_FAILS_TO_SWITCH = 3;
@@ -161,48 +162,6 @@ public class TapService extends AccessibilityService {
      */
     private volatile int[][] holdWant = null;
     private volatile long holdBackoffUntil = 0;
-    /** Jeda karena Anda menyentuh layar (kartu oranye "disentuh"), sampai waktu ini. */
-    private volatile long touchPauseUntil = 0;
-    /** Anda menyentuh layar: mesin ketuk melupakan tekanan yang sedang jalan (tanpa mengirim "lepas"). */
-    private volatile boolean touchedReq = false;
-    /** Kapan gerakan kita terakhir dikirim (untuk membedakan sentuhan kita sendiri dari sentuhan Anda). */
-    private volatile long lastDispatchAt = 0;
-    private long lastTouchLogAt = 0;
-
-    /** Jeda sebelum menahan lagi setelah disentuh / dibatalkan (diatur di aplikasi dan panel). */
-    private long resumeMs() {
-        return Math.max(100, Prefs.get(this).getInt(Prefs.TOUCH_RESUME_MS, Prefs.D_TOUCH_RESUME_MS));
-    }
-
-    /**
-     * Panel / bar kecil memberi tahu: ada sentuhan di luar jendelanya (FLAG_WATCH_OUTSIDE_TOUCH). Di sebagian perangkat
-     * Android / game melepas jari aplikasi saat Anda menyentuh layar TANPA memberi tahu aplikasi (kartu tetap hijau,
-     * tidak jalan lagi). Jadi: anggap tekanan sudah lepas, jeda sebentar (kartu oranye), lalu tekan lagi.
-     */
-    private void onOutsideTouch(MotionEvent e) {
-        if (holdWant == null) return; // tidak ada yang ditahan
-        // gerakan kita sendiri juga terlihat sebagai sentuhan di luar: punya Android = deviceId 0, tepat setelah dikirim
-        long now = State.now();
-        if (e.getDeviceId() == 0 && now - lastDispatchAt < 250) return;
-        long until = now + resumeMs();
-        touchPauseUntil = until;
-        holdBackoffUntil = Math.max(holdBackoffUntil, until);
-        touchedReq = true;
-        tapQ.offerFirst(WAKE_TAP);
-        if (now - lastTouchLogAt > 10000) {
-            lastTouchLogAt = now;
-            State.log("Layar disentuh: Hold/Jalan menekan lagi setelah " + resumeMs() + " ms");
-        }
-    }
-
-    /** Jendela overlay yang ikut memperhatikan sentuhan di luar dirinya (panel, bar kecil). */
-    private void watchOutside(View root, WindowManager.LayoutParams lp) {
-        lp.flags |= WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH;
-        root.setOnTouchListener((v, e) -> {
-            if (e.getActionMasked() == MotionEvent.ACTION_OUTSIDE) onOutsideTouch(e);
-            return false;
-        });
-    }
     /** Mode tekan lama: perangkat ini membatalkan tahanan bersambung, jadi tahan = satu tekanan panjang. */
     volatile boolean longMode = false;
     /** Permintaan ganti mode dari aplikasi (Lanjutan); dijalankan mesin ketuk setelah jari dilepas. null = tidak ada. */
@@ -294,7 +253,6 @@ public class TapService extends AccessibilityService {
         main.post(() -> {
             boolean sent = false;
             try {
-                lastDispatchAt = State.now();
                 sent = dispatchGesture(g, new GestureResultCallback() {
                     @Override public void onCompleted(GestureDescription d) { h.res = 1; h.done.countDown(); }
                     @Override public void onCancelled(GestureDescription d) { h.res = 0; h.done.countDown(); }
@@ -393,20 +351,6 @@ public class TapService extends AccessibilityService {
                         State.log(req ? "Mode tekan lama dinyalakan" : "Mode tekan lama dimatikan: tahanan bersambung dicoba lagi");
                     }
                 }
-                if (touchedReq) {
-                    touchedReq = false;
-                    // Anda menyentuh layar: jari aplikasi sudah dilepas Android / game. Jangan kirim "lepas" sekarang
-                    // (bisa memutus sentuhan Anda); tekan lagi setelah jeda (capHold menahan want sampai jedanya habis).
-                    if (live != null) {
-                        live.superseded = true;
-                        creditPacked(live, false);
-                    }
-                    live = null;
-                    livePts = null;
-                    cont = null;
-                    contPts = null;
-                    pieces = 0;
-                }
                 int[][] want = capHold(holdWant, maxStrokes);
 
                 if (longMode) {
@@ -417,7 +361,7 @@ public class TapService extends AccessibilityService {
                         creditPacked(live, live.res == 1);
                         if (live.res == 0 && !live.superseded) {
                             logCut(0, null, "tekan lama");
-                            holdBackoffUntil = State.now() + resumeMs();
+                            holdBackoffUntil = State.now() + HOLD_BACKOFF_MS;
                         } else if (live.res == -1) {
                             logCut(-1, null, "tekan lama");
                             holdBackoffUntil = State.now() + HOLD_RETRY_MS;
@@ -563,7 +507,7 @@ public class TapService extends AccessibilityService {
                             State.log("Perangkat ini memotong tahanan bersambung: pindah ke mode tekan lama (diingat)");
                         } else {
                             // hanya pembatalan yang mungkin karena sentuhan Anda: beri jalan 2 detik.
-                            holdBackoffUntil = State.now() + (r == 0 ? resumeMs() : HOLD_RETRY_MS);
+                            holdBackoffUntil = State.now() + (r == 0 ? HOLD_BACKOFF_MS : HOLD_RETRY_MS);
                         }
                     }
                     pieces = 0;
@@ -605,7 +549,6 @@ public class TapService extends AccessibilityService {
                 List<int[]> ptrs = new ArrayList<>();
                 SharedPreferences sp = Prefs.get(this);
                 boolean cut = State.now() < holdBackoffUntil;
-                boolean touched = State.now() < touchPauseUntil;
                 String mode = longMode ? " (tekan lama)" : "";
                 String cuts = State.holdCuts > 0 ? " (terpotong " + State.holdCuts + "x)" : "";
                 if (State.holdOn) {
@@ -617,8 +560,7 @@ public class TapService extends AccessibilityService {
                         State.holdStatus = "dilepas (di dalam bunker)";
                     } else {
                         for (int[] p : pts) ptrs.add(new int[] { p[0], p[1], p[0], p[1] });
-                        State.holdStatus = touched ? "disentuh, menahan lagi sebentar lagi"
-                                : cut ? "terpotong, menahan lagi sebentar lagi"
+                        State.holdStatus = cut ? "terpotong, menahan lagi sebentar lagi"
                                 : "menahan " + pts.size() + " titik" + mode + cuts;
                     }
                 }
@@ -628,8 +570,7 @@ public class TapService extends AccessibilityService {
                         State.walkStatus = "joystick belum diatur";
                     } else {
                         ptrs.add(w);
-                        State.walkStatus = touched ? "disentuh, jalan lagi sebentar lagi"
-                                : cut ? "terpotong, jalan lagi sebentar lagi" : "berjalan" + mode;
+                        State.walkStatus = cut ? "terpotong, jalan lagi sebentar lagi" : "berjalan" + mode;
                     }
                 }
                 int[][] next = ptrs.isEmpty() ? null : ptrs.toArray(new int[0][]);
@@ -999,7 +940,6 @@ public class TapService extends AccessibilityService {
             panelLp = overlayParams(sp.getInt(Prefs.PANEL_X, dp(12)), sp.getInt(Prefs.PANEL_Y, dp(40)),
                     dp(300), ViewGroup.LayoutParams.WRAP_CONTENT);
             makeDraggable(title, panel, panelLp, () -> { keepOnScreen(panel, panelLp); savePanelPos(); });
-            watchOutside(panel, panelLp);
             try {
                 wm.addView(panel, panelLp);
             } catch (Exception e) {
@@ -1181,8 +1121,6 @@ public class TapService extends AccessibilityService {
         adjustRow(settingsBox, "Enter: ulang tiap", Prefs.RETRY_MS, Prefs.D_RETRY_MS, Prefs.RETRY_STEPS);
         adjustRow(settingsBox, "Tap: tiap", Prefs.AT_EVERY, Prefs.D_AT_EVERY, Prefs.AT_EVERY_STEPS);
         adjustRow(settingsBox, "Tap: lama tekan", Prefs.AT_PRESS, Prefs.D_AT_PRESS, Prefs.AT_PRESS_STEPS);
-        adjustRow(settingsBox, "Lanjut setelah disentuh", Prefs.TOUCH_RESUME_MS, Prefs.D_TOUCH_RESUME_MS,
-                Prefs.TOUCH_RESUME_STEPS);
         modeChip = chip("", 12, BTN, Color.WHITE);
         modeChip.setMinHeight(dp(40));
         modeChip.setOnClickListener(v -> {
@@ -1358,7 +1296,6 @@ public class TapService extends AccessibilityService {
 
         lpMini = overlayParams(panelLp.x, panelLp.y, ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         makeDraggable(grip, mini, lpMini, () -> { keepOnScreen(mini, lpMini); savePanelPos(); });
-        watchOutside(mini, lpMini);
         try {
             wm.addView(mini, lpMini);
         } catch (Exception e) {

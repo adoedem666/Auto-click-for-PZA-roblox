@@ -129,10 +129,6 @@ public final class Prefs {
      * sekali (dulu dideteksi ulang tiap sesi, dengan 3 kali terpotong + jeda 2 detik). Bisa dimatikan di Lanjutan.
      */
     public static final String LONG_MODE = "long_mode";
-    /** Setelah layar disentuh (atau tahanan dibatalkan Android): tunggu selama ini sebelum Hold / Jalan menekan lagi. */
-    public static final String TOUCH_RESUME_MS = "touch_resume_ms";
-    public static final int D_TOUCH_RESUME_MS = 1000;
-    public static final int[] TOUCH_RESUME_STEPS = { 200, 300, 500, 700, 1000, 1500, 2000, 3000, 5000 };
 
     public static String hk(String field, int i) { return pk(HOLD, field, i); }
 
