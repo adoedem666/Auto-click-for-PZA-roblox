@@ -349,6 +349,8 @@ public class CaptureService extends Service {
 
     /** 1 = simpan contoh Enter Bunker, 2 = simpan contoh Revive. Dikerjakan oleh mesin utama. */
     public static volatile int sampleReq = 0;
+    /** Contoh sedang diambil (dari diambilnya sampleReq sampai selesai disimpan / gagal). */
+    public static volatile boolean sampleBusy = false;
 
     private void toastMain(String msg) {
         main.post(() -> Toast.makeText(getApplicationContext(), msg, Toast.LENGTH_LONG).show());
@@ -413,8 +415,13 @@ public class CaptureService extends Service {
             try {
                 int req = sampleReq;
                 if (req != 0) {
+                    sampleBusy = true; // dinyalakan sebelum sampleReq dikosongkan: tidak ada celah "selesai" palsu
                     sampleReq = 0;
-                    takeSample(req, sp);
+                    try {
+                        takeSample(req, sp);
+                    } finally {
+                        sampleBusy = false;
+                    }
                     continue;
                 }
                 if (!State.enterOn) {

@@ -18,10 +18,10 @@ Tapping and holding share one gesture engine, so the hold doesn't let go when so
 On the floating panel, with **− / +** (saved instantly):
 
 - **Lama tap** (tap length): default **120 ms**, so the tap registers even when FPS drops.
-- **Tap: tiap / lama tekan** (auto tap interval / press) and **one after another / all at once**. The timing section can be folded so the panel stays short.
+- **Tap: tiap / lama tekan** (auto tap interval / press), **one after another / all at once**, and **keep holding inside the bunker**. These sit under **Pengaturan**, folded by default so the panel stays short while playing.
 - **Ulang tiap** (retry / cooldown): default **1000 ms**. After any Enter Bunker tap, the app waits at least this long before tapping again, even if the button flickers (Roblox darkens a pressed button, and on fast phones that looked like the button disappearing and coming back, so the next tap hit Exit Bunker). A retry on the same appearance also needs 2 fresh frames that still show Enter Bunker.
 
-In the app: minimum match with the Enter sample (default 75%), check interval (default 80 ms), green threshold (default 10% of the box), flipped image, and hold inside the bunker.
+The app shows the same settings with the same names. Under **Lanjutan** (advanced): minimum match with the Enter sample (default 75%), check interval (default 80 ms), green threshold (default 10% of the box), flipped image, and deleting the saved samples.
 
 ## Setup
 
@@ -29,12 +29,12 @@ In the app: minimum match with the Enter sample (default 75%), check interval (d
 2. Open PZAautomation and turn on the accessibility service **"PZAautomation (ketuk otomatis)"** (button **Buka pengaturan Aksesibilitas**). If the switch is grey (Android 13+, app installed from an APK), use **Buka Info aplikasi (setelan terbatas)**: menu ⋮ > *Allow restricted settings*, then go back to Accessibility. If the app says the service is on but not running (can happen after installing an update), turn it off and on again.
 3. Tap **Tampilkan panel di atas game** and open Roblox.
 4. On the panel, tap **Atur posisi**: use − / + titik for the number of hold points, drag **H1..H5** (purple, held), **A1..A5** (blue, auto tap) and the joystick **J / J→** (teal) into place, and move or resize the **yellow box** over where the Enter Bunker button appears (a bit bigger than the button is fine). Tap **Selesai**.
-5. Save the button samples from the panel: when **Enter Bunker** is showing inside the yellow box, tap **Simpan Enter** (required). When you die and **Revive** shows, tap **Simpan Revive** (recommended). This is a one-time step; the samples stay saved. Matching is not text reading, it's just a tiny pattern compare, so it adds no noticeable load.
+5. Still in **Atur posisi**, save the button samples: when **Enter Bunker** is showing inside the yellow box, tap **Simpan Enter** (required). When you die and **Revive** shows, tap **Simpan Revive** (recommended). The box, markers and toolbar hide for a moment so they aren't in the sample. This is a one-time step; the samples stay saved (a ✓ shows on the button). Matching is not text reading, it's just a tiny pattern compare, so it adds no noticeable load.
 6. Tap the **Hold**, **Jalan**, **Enter** and **Tap** cards to turn them on. The first time Enter Bunker is turned on, Android asks for screen capture once per session: allow it.
 
-Card colours: green = running, orange = waiting, grey = off. **—** shrinks the panel to a small bar: tap **Hold / Jalan / Enter / Tap** on it to turn each on or off, **⤢** opens the panel, drag **⠇** to move it. **✕** stops everything. The panel never runs past the top or bottom of the screen: when it's taller than the screen (landscape), the part under the title scrolls.
+Card colours: green = running, orange = waiting, grey = off, plus an ON / OFF badge. Drag **⠿** to move the panel. **—** shrinks it to a small bar: tap **Hold / Jalan / Enter / Tap** on it to turn each on or off, **⤢** opens the panel, drag **⠿** to move it. **✕** stops everything. The panel never runs past the top or bottom of the screen: when it's taller than the screen (landscape), the part under the title scrolls.
 
-The app's **Cek kotak** section shows what the box sees (green % / red %, how much it looks like Enter / Revive) for checking the box position.
+The app's **Cek kotak** row shows what the box sees (green % / red %, how much it looks like Enter / Revive) for checking the box position.
 
 ## Build
 

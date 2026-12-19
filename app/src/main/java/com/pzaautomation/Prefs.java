@@ -191,8 +191,10 @@ public final class Prefs {
     public static final String PANEL_SHOWN = "panel_shown";
     public static final String PANEL_X = "panel_x", PANEL_Y = "panel_y";
     public static final String PANEL_MIN = "panel_min";
-    /** Bagian "Atur waktu" di panel terbuka. */
+    /** Bagian "Atur waktu" di panel terbuka (dipakai sampai 1.7; sekarang PANEL_SETTINGS). */
     public static final String PANEL_TIMES = "panel_times";
+    /** Bagian "Pengaturan" di panel terbuka (bawaan: terlipat, supaya panel pendek saat bermain). */
+    public static final String PANEL_SETTINGS = "panel_settings";
 
     /** Langkah berikutnya untuk tombol - / + (benar juga kalau nilai di antara dua langkah). */
     public static int step(int[] steps, int cur, int dir) {

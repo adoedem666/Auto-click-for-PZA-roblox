@@ -59,7 +59,9 @@ public class TapService extends AccessibilityService {
     // warna
     private static final int BG_PANEL = 0xF2161616, BTN = 0xFF3A3A3A, BTN_GREEN = 0xFF2E7D32;
     private static final int CARD_OFF = 0xFF2A2A2A, CARD_ON = 0xFF1E5E2A, CARD_WAIT = 0xFF7A4508;
-    private static final int TXT_SEC = 0xFFB0B0B0;
+    private static final int TXT_SEC = 0xFFB0B0B0, PILL_OFF_TXT = 0xFFBDBDBD;
+    /** Teks keterangan di kartu: hijau muda (jalan), krem (menunggu), abu-abu (mati). */
+    private static final int ST_ON = 0xFFE3F1E4, ST_WAIT = 0xFFFBE9D6;
     private static final int HOLD_COLOR = 0xCC8E24AA, TAP_COLOR = 0xCC1E88E5, WALK_COLOR = 0xCC00897B, BOX_COLOR = 0xFFFFEB3B;
 
     private WindowManager wm;
@@ -651,7 +653,7 @@ public class TapService extends AccessibilityService {
             return;
         }
         if (Prefs.decode(Prefs.get(this).getString(Prefs.REF_ENTER, null)) == null) {
-            toast("Simpan dulu contoh tombolnya: saat Enter Bunker terlihat di kotak kuning, tekan \"Simpan Enter\".");
+            toast("Simpan dulu contoh tombolnya: \"Atur posisi\" > \"Simpan Enter\" saat Enter Bunker terlihat di kotak kuning.");
             return;
         }
         if (!State.capturing) {
@@ -809,12 +811,12 @@ public class TapService extends AccessibilityService {
 
     // ================================================================== panel
 
-    private LinearLayout panel, timesBox;
+    private LinearLayout panel, settingsBox;
     private WindowManager.LayoutParams panelLp;
-    private TextView title, timesHead, insideChip, modeChip, lastLog;
+    private TextView title, settingsHead, insideChip, modeChip, lastLog;
     /** Kartu: 0 = hold, 1 = enter, 2 = tap, 3 = jalan. */
     private final LinearLayout[] cardBox = new LinearLayout[4];
-    private final TextView[] cardTitle = new TextView[4], cardSt = new TextView[4];
+    private final TextView[] cardPill = new TextView[4], cardSt = new TextView[4];
     private final int[] shownLevel = { -1, -1, -1, -1 };
     private int shownInside = -1, shownMode = -1;
     /** Nilai ms yang tampil di panel, diperbarui kalau diubah dari aplikasi. */
@@ -834,13 +836,17 @@ public class TapService extends AccessibilityService {
     /** Jarak minimal panel dari tepi atas / bawah layar. */
     private static final int PANEL_EDGE_DP = 8;
 
-    /** Isi panel di bawah judul: tingginya dibatasi supaya seluruh panel muat di layar; sisanya digulir. */
-    private final class PanelScroll extends ScrollView {
-        private final View head;
+    /**
+     * Isi jendela di bawah judulnya (panel, Atur posisi): tingginya dibatasi supaya seluruh jendela muat di layar;
+     * sisanya digulir.
+     */
+    private final class CappedScroll extends ScrollView {
+        private final View head, container;
 
-        PanelScroll(View head) {
+        CappedScroll(View head, View container) {
             super(TapService.this);
             this.head = head;
+            this.container = container;
             setVerticalScrollBarEnabled(true);
             setScrollbarFadingEnabled(false);
             setVerticalFadingEdgeEnabled(true);
@@ -850,7 +856,9 @@ public class TapService extends AccessibilityService {
 
         @Override
         protected void onMeasure(int widthSpec, int heightSpec) {
-            int pad = panel != null ? panel.getPaddingTop() + panel.getPaddingBottom() : 0;
+            int pad = container.getPaddingTop() + container.getPaddingBottom();
+            ViewGroup.LayoutParams lp = getLayoutParams();
+            if (lp instanceof ViewGroup.MarginLayoutParams) pad += ((ViewGroup.MarginLayoutParams) lp).topMargin;
             int cap = realSize().y - dp(PANEL_EDGE_DP) * 2 - head.getMeasuredHeight() - pad;
             if (MeasureSpec.getMode(heightSpec) != MeasureSpec.UNSPECIFIED) {
                 cap = Math.min(cap, MeasureSpec.getSize(heightSpec));
@@ -907,18 +915,26 @@ public class TapService extends AccessibilityService {
     private LinearLayout card(int i) {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
-        c.setPadding(dp(8), dp(6), dp(6), dp(6));
-        c.setBackground(rounded(CARD_OFF, 10));
-        TextView t = text(12, Color.WHITE, true);
+        c.setPadding(dp(11), dp(9), dp(9), dp(9));
+        c.setMinimumHeight(dp(64));
+        c.setBackground(rounded(CARD_OFF, 12));
+        LinearLayout top = row();
+        TextView t = text(16, Color.WHITE, true);
         t.setText(NAMES[i]);
         t.setSingleLine(true);
-        TextView s = text(9, 0xFFE0E0E0, false);
+        TextView pill = text(11, PILL_OFF_TXT, true);
+        pill.setPadding(dp(8), dp(1), dp(8), dp(2));
+        pill.setBackground(rounded(BTN, 99));
+        pill.setText("OFF");
+        top.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        top.addView(pill, wrap(4));
+        TextView s = text(12, TXT_SEC, false);
         s.setSingleLine(true);
         s.setEllipsize(TextUtils.TruncateAt.END);
-        c.addView(t);
-        c.addView(s, fill(2));
+        c.addView(top, fill(0));
+        c.addView(s, fill(4));
         cardBox[i] = c;
-        cardTitle[i] = t;
+        cardPill[i] = pill;
         cardSt[i] = s;
         final Runnable act = toggleFor(i);
         c.setOnClickListener(v -> { haptic(v); act.run(); });
@@ -928,17 +944,13 @@ public class TapService extends AccessibilityService {
     /** Baris: nama, lalu  -  nilai  +  (langsung tersimpan). */
     private void adjustRow(LinearLayout parent, String label, String key, int def, int[] steps) {
         LinearLayout r = row();
-        TextView l = text(11, TXT_SEC, false);
+        TextView l = text(12, TXT_SEC, false);
         l.setText(label);
-        TextView minus = chip("\u2212", 14, BTN, Color.WHITE);
-        minus.setMinWidth(dp(40));
-        minus.setPadding(dp(8), dp(4), dp(8), dp(4));
-        TextView plus = chip("+", 14, BTN, Color.WHITE);
-        plus.setMinWidth(dp(40));
-        plus.setPadding(dp(8), dp(4), dp(8), dp(4));
-        TextView val = text(12, Color.WHITE, true);
+        TextView minus = stepBtn("\u2212");
+        TextView plus = stepBtn("+");
+        TextView val = text(13, Color.WHITE, true);
         val.setGravity(Gravity.CENTER);
-        val.setMinWidth(dp(66));
+        val.setMinWidth(dp(64));
         View.OnClickListener step = v -> {
             haptic(v);
             SharedPreferences sp = Prefs.get(this);
@@ -956,8 +968,32 @@ public class TapService extends AccessibilityService {
         r.addView(minus, wrap(4));
         r.addView(val, wrap(0));
         r.addView(plus, wrap(0));
-        parent.addView(r, fill(4));
+        parent.addView(r, fill(6));
         adjusters.add(new Object[] { val, key, def });
+    }
+
+    /** Tombol − / + yang cukup besar untuk jari (44 x 38 dp). */
+    private TextView stepBtn(String s) {
+        TextView b = chip(s, 17, BTN, Color.WHITE);
+        b.setPadding(0, 0, 0, 0);
+        b.setMinWidth(dp(44));
+        b.setMinimumWidth(dp(44));
+        b.setMinHeight(dp(38));
+        b.setMinimumHeight(dp(38));
+        b.setBackground(rounded(BTN, 10));
+        return b;
+    }
+
+    /** Tombol persegi 44 dp (judul panel, bar kecil). */
+    private TextView squareBtn(String s, float sp, int bg) {
+        TextView b = chip(s, sp, bg, Color.WHITE);
+        b.setPadding(0, 0, 0, 0);
+        b.setMinWidth(dp(44));
+        b.setMinimumWidth(dp(44));
+        b.setMinHeight(dp(44));
+        b.setMinimumHeight(dp(44));
+        b.setBackground(rounded(bg, 10));
+        return b;
     }
 
     private void buildPanel() {
@@ -967,16 +1003,22 @@ public class TapService extends AccessibilityService {
         adjusters.clear();
         panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setPadding(dp(10), dp(6), dp(10), dp(10));
+        panel.setPadding(dp(10), dp(8), dp(10), dp(10));
         panel.setBackground(rounded(BG_PANEL, 14));
 
+        // judul: ⠿ untuk menggeser panel, — mengecilkan jadi bar, ✕ menghentikan semua
         LinearLayout head = row();
-        title = text(12, TXT_SEC, false);
-        title.setText("\u2630  PZAautomation");
-        title.setPadding(dp(2), dp(8), dp(6), dp(8));
-        TextView min = chip("\u2014", 13, BTN, Color.WHITE);
+        title = text(14, Color.WHITE, true);
+        title.setText("\u283F  PZAautomation");
+        title.setSingleLine(true);
+        title.setMinHeight(dp(44));
+        title.setGravity(Gravity.CENTER_VERTICAL);
+        title.setPadding(dp(2), 0, dp(6), 0);
+        TextView min = squareBtn("\u2014", 16, BTN);
+        min.setContentDescription("Perkecil panel");
         min.setOnClickListener(v -> { haptic(v); minimizePanel(); });
-        TextView close = chip("\u2715", 13, 0xFF5D2020, Color.WHITE);
+        TextView close = squareBtn("\u2715", 15, 0xFF5D2020);
+        close.setContentDescription("Stop semua dan tutup panel");
         close.setOnClickListener(v -> {
             haptic(v);
             State.stopAll();
@@ -992,43 +1034,52 @@ public class TapService extends AccessibilityService {
         // isi panel bisa digulir dan tidak lebih tinggi dari layar, jadi bagian bawah tidak terpotong saat landscape
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
-        PanelScroll scroll = new PanelScroll(head);
+        CappedScroll scroll = new CappedScroll(head, panel);
         scroll.addView(body, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        panel.addView(scroll, fill(0));
-        // ukuran panel berubah (layar diputar, "Atur waktu" dibuka / dilipat): geser supaya tetap utuh di layar
+        panel.addView(scroll, fill(8));
+        // ukuran panel berubah (layar diputar, "Pengaturan" dibuka / dilipat): geser supaya tetap utuh di layar
         panel.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
             if (b - t != ob - ot || r - l != or - ol) v.post(() -> keepOnScreen(panel, panelLp));
         });
 
+        // kartu: yang dipakai saat bermain
         LinearLayout cards1 = row();
         cards1.addView(card(0), weight(0));
-        cards1.addView(card(3), weight(5));
+        cards1.addView(card(3), weight(8));
         LinearLayout cards2 = row();
         cards2.addView(card(1), weight(0));
-        cards2.addView(card(2), weight(5));
-        body.addView(cards1, fill(2));
-        body.addView(cards2, fill(5));
+        cards2.addView(card(2), weight(8));
+        body.addView(cards1, fill(0));
+        body.addView(cards2, fill(8));
 
-        // atur waktu (bisa dilipat supaya panel pendek)
-        timesHead = chip("", 11, 0xFF262626, TXT_SEC);
-        timesHead.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-        timesHead.setOnClickListener(v -> {
+        // Pengaturan (terlipat) + Atur posisi
+        LinearLayout actions = row();
+        settingsHead = chip("", 13, 0xFF2C2C2C, 0xFFD6D6D6);
+        settingsHead.setTypeface(Typeface.DEFAULT);
+        settingsHead.setMinHeight(dp(44));
+        settingsHead.setOnClickListener(v -> {
             haptic(v);
             SharedPreferences sp = Prefs.get(this);
-            boolean open = !sp.getBoolean(Prefs.PANEL_TIMES, true);
-            sp.edit().putBoolean(Prefs.PANEL_TIMES, open).apply();
-            applyTimesOpen(open);
-            panel.post(() -> keepOnScreen(panel, panelLp));
+            boolean open = !sp.getBoolean(Prefs.PANEL_SETTINGS, false);
+            sp.edit().putBoolean(Prefs.PANEL_SETTINGS, open).apply();
+            applySettingsOpen(open);
         });
-        body.addView(timesHead, fill(8));
-        timesBox = new LinearLayout(this);
-        timesBox.setOrientation(LinearLayout.VERTICAL);
-        adjustRow(timesBox, "Enter: lama tap", Prefs.TAP_MS, Prefs.D_TAP_MS, Prefs.TAP_STEPS);
-        adjustRow(timesBox, "Enter: ulang tiap", Prefs.RETRY_MS, Prefs.D_RETRY_MS, Prefs.RETRY_STEPS);
-        adjustRow(timesBox, "Tap: tiap", Prefs.AT_EVERY, Prefs.D_AT_EVERY, Prefs.AT_EVERY_STEPS);
-        adjustRow(timesBox, "Tap: lama tekan", Prefs.AT_PRESS, Prefs.D_AT_PRESS, Prefs.AT_PRESS_STEPS);
-        modeChip = chip("", 11, BTN, Color.WHITE);
+        TextView pos = chip("Atur posisi", 13, 0xFFFFD54F, 0xFF3E2C00);
+        pos.setMinHeight(dp(44));
+        pos.setOnClickListener(v -> { haptic(v); startEdit(); });
+        actions.addView(settingsHead, weight(0));
+        actions.addView(pos, weight(8));
+        body.addView(actions, fill(8));
+
+        settingsBox = new LinearLayout(this);
+        settingsBox.setOrientation(LinearLayout.VERTICAL);
+        adjustRow(settingsBox, "Enter: lama tap", Prefs.TAP_MS, Prefs.D_TAP_MS, Prefs.TAP_STEPS);
+        adjustRow(settingsBox, "Enter: ulang tiap", Prefs.RETRY_MS, Prefs.D_RETRY_MS, Prefs.RETRY_STEPS);
+        adjustRow(settingsBox, "Tap: tiap", Prefs.AT_EVERY, Prefs.D_AT_EVERY, Prefs.AT_EVERY_STEPS);
+        adjustRow(settingsBox, "Tap: lama tekan", Prefs.AT_PRESS, Prefs.D_AT_PRESS, Prefs.AT_PRESS_STEPS);
+        modeChip = chip("", 12, BTN, Color.WHITE);
+        modeChip.setMinHeight(dp(40));
         modeChip.setOnClickListener(v -> {
             haptic(v);
             SharedPreferences sp = Prefs.get(this);
@@ -1037,14 +1088,9 @@ public class TapService extends AccessibilityService {
             State.log("Auto tap: " + (all ? "semua titik bersamaan" : "satu per satu"));
             updatePanel();
         });
-        timesBox.addView(modeChip, fill(6));
-        body.addView(timesBox, fill(0));
-        applyTimesOpen(Prefs.get(this).getBoolean(Prefs.PANEL_TIMES, true));
-
-        LinearLayout actions = row();
-        TextView pos = chip("Atur posisi", 12, 0xFFFFD54F, 0xFF3E2C00);
-        pos.setOnClickListener(v -> { haptic(v); startEdit(); });
-        insideChip = chip("", 11, BTN, Color.WHITE);
+        settingsBox.addView(modeChip, fill(8));
+        insideChip = chip("", 12, BTN, Color.WHITE);
+        insideChip.setMinHeight(dp(40));
         insideChip.setOnClickListener(v -> {
             haptic(v);
             SharedPreferences sp = Prefs.get(this);
@@ -1053,28 +1099,19 @@ public class TapService extends AccessibilityService {
             State.log("Tahan di dalam bunker: " + (now ? "ya" : "tidak"));
             updatePanel();
         });
-        actions.addView(pos, weight(0));
-        actions.addView(insideChip, weight(6));
-        body.addView(actions, fill(8));
+        settingsBox.addView(insideChip, fill(6));
+        body.addView(settingsBox, fill(2));
+        applySettingsOpen(Prefs.get(this).getBoolean(Prefs.PANEL_SETTINGS, false));
 
-        LinearLayout samples = row();
-        TextView sEnter = chip("Simpan Enter", 11, BTN, Color.WHITE);
-        sEnter.setOnClickListener(v -> { haptic(v); saveSample(1); });
-        TextView sRevive = chip("Simpan Revive", 11, BTN, Color.WHITE);
-        sRevive.setOnClickListener(v -> { haptic(v); saveSample(2); });
-        samples.addView(sEnter, weight(0));
-        samples.addView(sRevive, weight(6));
-        body.addView(samples, fill(6));
-
-        lastLog = text(10, 0xFF8E8E8E, false);
+        lastLog = text(11, 0xFF9A9A9A, false);
         lastLog.setSingleLine(true);
         lastLog.setEllipsize(TextUtils.TruncateAt.END);
-        body.addView(lastLog, fill(6));
+        body.addView(lastLog, fill(8));
     }
 
-    private void applyTimesOpen(boolean open) {
-        timesBox.setVisibility(open ? View.VISIBLE : View.GONE);
-        timesHead.setText((open ? "\u25BE" : "\u25B8") + "  Atur waktu (ms)");
+    private void applySettingsOpen(boolean open) {
+        settingsBox.setVisibility(open ? View.VISIBLE : View.GONE);
+        settingsHead.setText("Pengaturan " + (open ? "\u25B4" : "\u25BE"));
     }
 
     private void savePanelPos() {
@@ -1109,34 +1146,42 @@ public class TapService extends AccessibilityService {
         }
         if (panelHiddenForEdit) return;
 
-        boolean[] on = { State.holdOn, State.enterOn, State.tapOn, State.walkOn };
         for (int i = 0; i < 4; i++) {
             if (lv[i] != shownLevel[i]) {
                 shownLevel[i] = lv[i];
-                cardBox[i].setBackground(rounded(cardColor(lv[i]), 10));
+                cardBox[i].setBackground(rounded(cardColor(lv[i]), 12));
+                cardSt[i].setTextColor(lv[i] == 1 ? ST_ON : (lv[i] == 2 ? ST_WAIT : TXT_SEC));
+                boolean on = lv[i] > 0;
+                String pt = on ? "ON" : "OFF";
+                if (!pt.contentEquals(cardPill[i].getText())) {
+                    cardPill[i].setText(pt);
+                    cardPill[i].setTextColor(on ? Color.WHITE : PILL_OFF_TXT);
+                    cardPill[i].setBackground(rounded(on ? 0x33FFFFFF : BTN, 99));
+                }
             }
-            setIf(cardTitle[i], NAMES[i] + "  " + (on[i] ? "ON" : "OFF"));
         }
-        setIf(cardSt[0], State.holdOn ? State.holdStatus : "ketuk: nyala");
+        String off = "ketuk untuk nyala";
+        setIf(cardSt[0], State.holdOn ? State.holdStatus : off);
         String es;
-        if (!State.enterOn) es = "ketuk: nyala";
+        if (!State.enterOn) es = off;
         else if (!State.capturing) es = "menunggu izin rekam";
-        else es = State.enterStatus + " (" + State.enterTaps + "x)";
+        else es = State.enterStatus + " \u00B7 " + State.enterTaps + "x";
         setIf(cardSt[1], es);
-        setIf(cardSt[2], State.tapOn ? State.tapStatus + " (" + State.tapCount + "x)" : "ketuk: nyala");
-        setIf(cardSt[3], State.walkOn ? State.walkStatus : "ketuk: nyala");
+        setIf(cardSt[2], State.tapOn ? State.tapStatus + " \u00B7 " + State.tapCount + "x" : off);
+        setIf(cardSt[3], State.walkOn ? State.walkStatus : off);
 
         SharedPreferences sp = Prefs.get(this);
         int inside = sp.getBoolean(Prefs.HOLD_INSIDE, true) ? 1 : 0;
         if (inside != shownInside) {
             shownInside = inside;
-            insideChip.setText(inside == 1 ? "Hold di bunker: YA" : "Hold di bunker: TIDAK");
-            insideChip.setBackground(rounded(inside == 1 ? BTN_GREEN : BTN, 8));
+            insideChip.setText(inside == 1 ? "Tetap menahan di bunker: YA" : "Tetap menahan di bunker: TIDAK");
+            insideChip.setBackground(rounded(inside == 1 ? BTN_GREEN : BTN, 10));
         }
         int mode = sp.getBoolean(Prefs.AT_ALL, false) ? 1 : 0;
         if (mode != shownMode) {
             shownMode = mode;
-            modeChip.setText(mode == 1 ? "Tap: semua titik BERSAMAAN" : "Tap: titik SATU PER SATU (A1, A2, ...)");
+            modeChip.setText(mode == 1 ? "Tap: bersamaan (semua titik)" : "Tap: satu per satu (A1, A2, ...)");
+            modeChip.setBackground(rounded(BTN, 10));
         }
         for (Object[] a : adjusters) {
             setIf((TextView) a[0], sp.getInt((String) a[1], (Integer) a[2]) + " ms");
@@ -1165,25 +1210,31 @@ public class TapService extends AccessibilityService {
         Prefs.get(this).edit().putBoolean(Prefs.PANEL_MIN, true).apply();
 
         mini = row();
-        mini.setPadding(dp(4), dp(4), dp(4), dp(4));
-        mini.setBackground(rounded(BG_PANEL, 18));
-        TextView grip = chip("\u2807", 15, 0x00000000, TXT_SEC);
-        grip.setPadding(dp(6), dp(6), dp(6), dp(6));
+        mini.setPadding(dp(5), dp(5), dp(5), dp(5));
+        mini.setBackground(rounded(BG_PANEL, 16));
+        TextView grip = chip("\u283F", 16, 0x00000000, 0xFF8E8E8E);
+        grip.setPadding(dp(4), 0, dp(4), 0);
+        grip.setMinHeight(dp(44));
+        grip.setMinimumHeight(dp(44));
+        grip.setMinWidth(dp(28));
+        grip.setContentDescription("Geser bar");
         mini.addView(grip);
         int[] order = { 0, 3, 1, 2 };
         for (int j = 0; j < 4; j++) {
             int i = order[j];
-            TextView b = chip(NAMES[i], 12, CARD_OFF, Color.WHITE);
-            b.setPadding(dp(9), dp(6), dp(9), dp(6));
+            TextView b = squareBtn(NAMES[i], 14, CARD_OFF);
+            b.setMinWidth(dp(64));
+            b.setMinimumWidth(dp(64));
+            b.setPadding(dp(12), 0, dp(12), 0);
             final Runnable act = toggleFor(i);
             b.setOnClickListener(v -> { haptic(v); act.run(); });
             miniBtn[i] = b;
-            mini.addView(b, wrap(j == 0 ? 2 : 4));
+            mini.addView(b, wrap(j == 0 ? 2 : 6));
         }
-        TextView open = chip("\u2922", 14, BTN, Color.WHITE);
-        open.setPadding(dp(9), dp(5), dp(9), dp(5));
+        TextView open = squareBtn("\u2922", 17, BTN);
+        open.setContentDescription("Buka panel");
         open.setOnClickListener(v -> { haptic(v); restorePanel(); });
-        mini.addView(open, wrap(4));
+        mini.addView(open, wrap(6));
         Arrays.fill(miniShown, -1);
 
         lpMini = overlayParams(panelLp.x, panelLp.y, ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1205,7 +1256,8 @@ public class TapService extends AccessibilityService {
         for (int i = 0; i < 4; i++) {
             if (lv[i] == miniShown[i]) continue;
             miniShown[i] = lv[i];
-            miniBtn[i].setBackground(rounded(lv[i] == 1 ? BTN_GREEN : (lv[i] == 2 ? 0xFFB26A00 : CARD_OFF), 12));
+            // warna sama dengan kartu panel (oranye lama #B26A00 terlalu terang untuk teks putih)
+            miniBtn[i].setBackground(rounded(lv[i] == 1 ? BTN_GREEN : (lv[i] == 2 ? CARD_WAIT : CARD_OFF), 12));
             miniBtn[i].setTextColor(lv[i] == 0 ? 0xFF9E9E9E : Color.WHITE);
         }
     }
@@ -1285,62 +1337,126 @@ public class TapService extends AccessibilityService {
         updatePanel();
     }
 
-    private TextView countRow(LinearLayout parent, String label, String kind) {
+    private TextView countRow(LinearLayout parent, String label, String kind, int color) {
         LinearLayout r = row();
-        TextView l = text(11, TXT_SEC, false);
+        View dot = new View(this);
+        GradientDrawable dd = new GradientDrawable();
+        dd.setShape(GradientDrawable.OVAL);
+        dd.setColor(color | 0xFF000000);
+        dot.setBackground(dd);
+        LinearLayout.LayoutParams dl = new LinearLayout.LayoutParams(dp(12), dp(12));
+        dl.rightMargin = dp(8);
+        r.addView(dot, dl);
+        TextView l = text(13, 0xFFD0D0D0, false);
         l.setText(label);
-        l.setMinWidth(dp(110));
-        TextView minus = chip("\u2212", 13, BTN, Color.WHITE);
-        minus.setMinWidth(dp(40));
+        TextView minus = stepBtn("\u2212");
+        minus.setContentDescription("Kurangi " + label);
         minus.setOnClickListener(v -> { haptic(v); stepCount(kind, -1); });
-        TextView val = text(12, Color.WHITE, true);
+        TextView val = text(15, Color.WHITE, true);
         val.setGravity(Gravity.CENTER);
-        val.setMinWidth(dp(36));
-        TextView plus = chip("+", 13, BTN, Color.WHITE);
-        plus.setMinWidth(dp(40));
+        val.setMinWidth(dp(40));
+        TextView plus = stepBtn("+");
+        plus.setContentDescription("Tambah " + label);
         plus.setOnClickListener(v -> { haptic(v); stepCount(kind, 1); });
-        r.addView(l);
-        r.addView(minus, wrap(4));
+        r.addView(l, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        r.addView(minus, wrap(6));
         r.addView(val, wrap(0));
         r.addView(plus, wrap(0));
-        parent.addView(r, fill(4));
+        parent.addView(r, fill(6));
         return val;
     }
+
+    private TextView tbSaveEnter, tbSaveRevive;
+    private WindowManager.LayoutParams toolbarLp;
+    /** Posisi toolbar selama sesi ini (toolbar dibuat ulang tiap jumlah titik berubah). -1 = belum digeser. */
+    private int tbX = -1, tbY = -1;
+    /** Sedang mengambil contoh dari Atur posisi (kotak, titik dan toolbar disembunyikan sebentar). */
+    private boolean sampling = false;
 
     private void showToolbar() {
         if (toolbar != null) return;
         toolbar = new LinearLayout(this);
         toolbar.setOrientation(LinearLayout.VERTICAL);
-        toolbar.setPadding(dp(10), dp(6), dp(10), dp(8));
-        toolbar.setBackground(rounded(BG_PANEL, 12));
+        toolbar.setPadding(dp(12), dp(8), dp(12), dp(12));
+        toolbar.setBackground(rounded(BG_PANEL, 14));
 
         LinearLayout r1 = row();
-        TextView tt = text(12, Color.WHITE, true);
-        tt.setText("\u2630  Atur posisi");
-        tt.setPadding(0, dp(6), dp(10), dp(6));
-        TextView done = chip("Selesai", 12, BTN_GREEN, Color.WHITE);
+        TextView tt = text(14, Color.WHITE, true);
+        tt.setText("\u283F  Atur posisi");
+        tt.setSingleLine(true);
+        tt.setMinHeight(dp(44));
+        tt.setGravity(Gravity.CENTER_VERTICAL);
+        tt.setPadding(0, 0, dp(10), 0);
+        TextView done = chip("Selesai", 14, BTN_GREEN, Color.WHITE);
+        done.setMinHeight(dp(44));
+        done.setPadding(dp(18), 0, dp(18), 0);
+        done.setBackground(rounded(BTN_GREEN, 10));
         done.setOnClickListener(v -> { haptic(v); endEdit(); });
         r1.addView(tt, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         r1.addView(done, wrap(10));
         toolbar.addView(r1);
 
-        tbHold = countRow(toolbar, "Titik tahan (H)", Prefs.HOLD);
-        tbTap = countRow(toolbar, "Titik tap (A)", Prefs.TAP);
-        tbWalk = countRow(toolbar, "Joystick (J)", Prefs.WALK);
+        // sisanya bisa digulir: di layar landscape yang pendek toolbar tidak terpotong
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        CappedScroll scroll = new CappedScroll(r1, toolbar);
+        scroll.addView(body, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        toolbar.addView(scroll, fill(2));
 
-        TextView legend = text(10, TXT_SEC, false);
-        legend.setText("H (ungu) = ditahan.  A (biru) = diketuk Auto tap.\n"
-                + "J (hijau tua) = tempat jempol mendarat di joystick, J\u2192 = arah jalan\n"
-                + "(makin jauh dari J = makin cepat).\n"
-                + "Kotak kuning: taruh di tempat tombol Enter Bunker muncul,\n"
-                + "tarik sudut kanan-bawah untuk ubah ukuran.");
-        toolbar.addView(legend, fill(4));
+        tbHold = countRow(body, "Titik tahan (H)", Prefs.HOLD, HOLD_COLOR);
+        tbTap = countRow(body, "Titik tap (A)", Prefs.TAP, TAP_COLOR);
+        tbWalk = countRow(body, "Joystick (J)", Prefs.WALK, WALK_COLOR);
 
-        WindowManager.LayoutParams lp = overlayParams(0, dp(8), ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
-        makeDraggable(tt, toolbar, lp, null);
+        View div = new View(this);
+        div.setBackgroundColor(0xFF333333);
+        LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
+        divLp.topMargin = dp(10);
+        body.addView(div, divLp);
+
+        // contoh tombol: disimpan di sini, di dekat kotak kuning yang sedang diatur
+        LinearLayout sh = row();
+        View sq = new View(this);
+        GradientDrawable sd = new GradientDrawable();
+        sd.setStroke(dp(2), BOX_COLOR);
+        sd.setCornerRadius(dp(2));
+        sq.setBackground(sd);
+        LinearLayout.LayoutParams sql = new LinearLayout.LayoutParams(dp(12), dp(12));
+        sql.rightMargin = dp(8);
+        sh.addView(sq, sql);
+        TextView st = text(13, 0xFFD0D0D0, false);
+        st.setText("Contoh tombol di kotak kuning");
+        sh.addView(st);
+        body.addView(sh, fill(10));
+
+        LinearLayout samples = row();
+        tbSaveEnter = chip("Simpan Enter", 13, BTN, Color.WHITE);
+        tbSaveEnter.setMinHeight(dp(44));
+        tbSaveEnter.setOnClickListener(v -> { haptic(v); saveSampleFromEdit(1); });
+        tbSaveRevive = chip("Simpan Revive", 13, BTN, Color.WHITE);
+        tbSaveRevive.setMinHeight(dp(44));
+        tbSaveRevive.setOnClickListener(v -> { haptic(v); saveSampleFromEdit(2); });
+        samples.addView(tbSaveEnter, weight(0));
+        samples.addView(tbSaveRevive, weight(6));
+        body.addView(samples, fill(6));
+
+        TextView hint = text(11, 0xFFA8A8A8, false);
+        hint.setText("Tekan Simpan saat tombolnya terlihat di dalam kotak. Seret titik ke tempatnya; "
+                + "J\u2192 = arah jalan (makin jauh dari J, makin cepat). Tarik sudut kotak untuk ubah ukuran.");
+        body.addView(hint, fill(8));
+
+        Point real = realSize();
+        int w = Math.min(dp(320), real.x - dp(16));
+        final WindowManager.LayoutParams lp = overlayParams(tbX >= 0 ? tbX : (real.x - w) / 2,
+                tbY >= 0 ? tbY : dp(8), w, ViewGroup.LayoutParams.WRAP_CONTENT);
+        toolbarLp = lp;
+        final LinearLayout tb = toolbar;
+        makeDraggable(tt, tb, lp, () -> { keepOnScreen(tb, lp); tbX = lp.x; tbY = lp.y; });
+        tb.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if (b - t != ob - ot) v.post(() -> keepOnScreen(tb, lp));
+        });
         try {
-            wm.addView(toolbar, lp);
+            wm.addView(tb, lp);
         } catch (Exception e) {
             toolbar = null;
             return;
@@ -1354,6 +1470,43 @@ public class TapService extends AccessibilityService {
         tbHold.setText(String.valueOf(Prefs.count(sp, Prefs.HOLD)));
         tbTap.setText(String.valueOf(Prefs.count(sp, Prefs.TAP)));
         tbWalk.setText(Prefs.count(sp, Prefs.WALK) > 0 ? "ada" : "0");
+        boolean hasE = Prefs.hasRef(sp, Prefs.REF_ENTER), hasR = Prefs.hasRef(sp, Prefs.REF_REVIVE);
+        tbSaveEnter.setText(hasE ? "\u2713 Simpan Enter" : "Simpan Enter");
+        tbSaveEnter.setBackground(rounded(hasE ? CARD_ON : BTN, 10));
+        tbSaveRevive.setText(hasR ? "\u2713 Simpan Revive" : "Simpan Revive");
+        tbSaveRevive.setBackground(rounded(hasR ? CARD_ON : BTN, 10));
+    }
+
+    /**
+     * Simpan contoh dari Atur posisi. Kotak kuning (berisi warna transparan), titik dan toolbar disembunyikan dulu
+     * supaya tidak ikut terekam di gambar contoh, lalu dimunculkan lagi setelah contohnya selesai diambil.
+     */
+    private void saveSampleFromEdit(int which) {
+        if (sampling || !markersVisible) return;
+        sampling = true;
+        hideMarkers(); // juga menyimpan posisi kotak, jadi contoh diambil di tempat yang baru diatur
+        hideToolbar();
+        main.postDelayed(() -> {
+            boolean wasCapturing = State.capturing;
+            saveSample(which);
+            // izin rekam layar belum ada: tunggu orangnya menjawab dialog izin
+            final long until = State.now() + (wasCapturing ? 5000 : 30000);
+            main.postDelayed(new Runnable() {
+                @Override public void run() {
+                    boolean pending = CaptureService.sampleReq == which || CaptureService.sampleBusy;
+                    if (pending && State.now() < until) {
+                        main.postDelayed(this, 100);
+                        return;
+                    }
+                    if (CaptureService.sampleReq == which) CaptureService.sampleReq = 0; // kelamaan: jangan diambil nanti
+                    sampling = false;
+                    if (panelHiddenForEdit && panel != null && !markersVisible) {
+                        showMarkers();
+                        showToolbar();
+                    }
+                }
+            }, 150);
+        }, 250); // beri waktu layar tergambar ulang tanpa kotak / titik
     }
 
     private void hideToolbar() {
