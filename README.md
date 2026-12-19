@@ -13,12 +13,15 @@ Tapping and holding share one gesture engine, so the hold doesn't let go when so
 
 **Hold modes (automatic):** the hold first tries a chained press (the finger stays down while taps happen). Some devices (seen on a Xiaomi phone and in LDPlayer) cancel a chained press right away. If that happens 3 times in a row, the app switches to **long-press mode** and remembers it, so later sessions start in long-press mode right away (app › Lanjutan › **Mode tekan lama**; turn it off to detect again, e.g. on a new device). Long-press mode is one plain press of up to 30 s (10 s for the joystick), pressed again when it ends. In this mode auto taps are packed into the same long press (timed in advance), so held points and the joystick are only re-grabbed every few seconds with auto tap on (Android allows at most 20 touches per gesture; the joystick gets back to J→ within 30 ms after each re-grab); an Enter Bunker tap still cuts in right away. The Hold card shows "(tekan lama)" when this mode is on, and the log records the switch.
 
+**When you touch the screen:** on some devices Android or the game silently drops the app's held finger (joystick / H points) when you touch the screen, so it used to stay green and stop working. The panel and mini bar now notice your touches: the Hold / Jalan card turns orange ("disentuh") and the app presses again after **Lanjut setelah disentuh** (default 1000 ms; also used when Android reports a cut). Shorter resumes sooner; too short can cut off your own touch if your finger is still on the screen. This only works while the panel or the mini bar is showing.
+
 ## Settings (easy to change)
 
 On the floating panel, with **− / +** (saved instantly):
 
 - **Lama tap** (tap length): default **120 ms**, so the tap registers even when FPS drops.
 - **Tap: tiap / lama tekan** (auto tap interval / press), **one after another / all at once**, and **keep holding inside the bunker**. These sit under **Pengaturan**, folded by default so the panel stays short while playing.
+- **Lanjut setelah disentuh**: how long Hold / Jalan wait after you touch the screen before pressing again (default **1000 ms**).
 - **Ulang tiap** (retry / cooldown): default **1000 ms**. After any Enter Bunker tap, the app waits at least this long before tapping again, even if the button flickers (Roblox darkens a pressed button, and on fast phones that looked like the button disappearing and coming back, so the next tap hit Exit Bunker). A retry on the same appearance also needs 2 fresh frames that still show Enter Bunker.
 
 The app shows the same settings with the same names. Under **Lanjutan** (advanced): minimum match with the Enter sample (default 75%), check interval (default 80 ms), green threshold (default 10% of the box), flipped image, and deleting the saved samples.

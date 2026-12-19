@@ -231,7 +231,10 @@ public class MainActivity extends Activity {
 
         // ---------------------------------------------------------- Hold
         LinearLayout hold = card(root, 12);
-        text(hold, "Hold", 16, TXT, true);
+        text(hold, "Hold & Jalan", 16, TXT, true);
+        stepper(hold, "Lanjut setelah disentuh", "Setelah Anda menyentuh layar, Hold / Jalan menekan lagi setelah jeda ini "
+                + "(kartu oranye). Terlalu kecil: kalau jari Anda masih di layar, sentuhan Anda bisa terputus.",
+                Prefs.TOUCH_RESUME_MS, Prefs.D_TOUCH_RESUME_MS, Prefs.TOUCH_RESUME_STEPS, " ms");
         toggle(hold, "Tetap menahan di dalam bunker", "Mati = lepas saat tombol Exit Bunker terlihat (perlu Enter menyala).",
                 Prefs.HOLD_INSIDE, true);
 
