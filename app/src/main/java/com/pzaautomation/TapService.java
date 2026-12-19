@@ -51,7 +51,7 @@ public class TapService extends AccessibilityService {
     private static final long HOLD_SEG = 200;          // panjang satu potongan jari ditahan (mode bersambung)
     private static final long HOLD_BACKOFF_MS = 2000;   // tahanan dibatalkan (mungkin sentuhan Anda): tunggu sebelum menahan lagi
     private static final long HOLD_RETRY_MS = 300;      // gagal dikirim / tidak ada jawaban: coba lagi setelah ini
-    private static final long SLIDE_MS = 60;            // lama jempol joystick bergeser dari J ke J→
+    private static final long SLIDE_MS = 30;            // lama jempol joystick bergeser dari J ke J→ (dulu 60)
     private static final int CONT_FAILS_TO_SWITCH = 3;
     /** Tidak ada yang ditahan dan tidak ada ketukan: tunggu ketukan selama ini (Hold / Jalan membangunkan lebih cepat). */
     private static final long IDLE_POLL_MS = 2000;
@@ -78,6 +78,7 @@ public class TapService extends AccessibilityService {
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         instance = this;
         alive = true;
+        longMode = Prefs.get(this).getBoolean(Prefs.LONG_MODE, false);
         gestureThread = new Thread(this::gestureLoop, "gesture");
         gestureThread.setDaemon(true);
         gestureThread.start();
@@ -87,7 +88,7 @@ public class TapService extends AccessibilityService {
         autoTapThread = new Thread(this::autoTapLoop, "auto-tap");
         autoTapThread.setDaemon(true);
         autoTapThread.start();
-        State.log("Layanan ketuk aktif");
+        State.log("Layanan ketuk aktif" + (longMode ? " (mode tekan lama, tersimpan)" : ""));
         if (Prefs.get(this).getBoolean(Prefs.PANEL_SHOWN, false)) showPanel();
     }
 
@@ -163,6 +164,14 @@ public class TapService extends AccessibilityService {
     private volatile long holdBackoffUntil = 0;
     /** Mode tekan lama: perangkat ini membatalkan tahanan bersambung, jadi tahan = satu tekanan panjang. */
     volatile boolean longMode = false;
+    /** Permintaan ganti mode dari aplikasi (Lanjutan); dijalankan mesin ketuk setelah jari dilepas. null = tidak ada. */
+    private volatile Boolean modeReq = null;
+
+    /** Dari aplikasi: nyalakan / matikan mode tekan lama (sudah disimpan di Prefs oleh pemanggil). */
+    public void requestLongMode(boolean on) {
+        modeReq = on;
+        tapQ.offerFirst(WAKE_TAP); // mesin ketuk mungkin sedang diam
+    }
     /** Mode tekan lama + ada jari menempel + Auto tap nyala: ketukan Auto tap ikut dikirim di dalam tekanan panjang. */
     private volatile boolean packingTaps = false;
 
@@ -213,7 +222,7 @@ public class TapService extends AccessibilityService {
         path.lineTo(p[2], p[3]);
         double slide = Math.hypot(p[2] - p[0], p[3] - p[1]);
         double rest = slide * Math.max(0, durMs - SLIDE_MS) / SLIDE_MS;
-        double amp = Math.max(3, rest / 20000.0); // paling banyak 20000 goyangan
+        double amp = Math.max(3, rest / 40000.0); // paling banyak 40000 goyangan (goyangan tetap kecil, ±3 px)
         int n = (int) Math.ceil(rest / amp);
         float dy = (float) (p[3] > amp + 1 ? -amp : amp);
         for (int i = 0; i < n; i++) path.lineTo(p[2], i % 2 == 0 ? p[3] + dy : p[3]);
@@ -311,6 +320,37 @@ public class TapService extends AccessibilityService {
 
         while (alive) {
             try {
+                Boolean req = modeReq;
+                if (req != null) {
+                    modeReq = null;
+                    if (req != longMode) {
+                        // lepas semua jari dulu, baru ganti cara menahan
+                        if (live != null && !live.ended() && livePts != null) {
+                            live.superseded = true;
+                            creditPacked(live, false);
+                            GestureDescription.Builder lift = new GestureDescription.Builder();
+                            lift.addStroke(new GestureDescription.StrokeDescription(pathAt(livePts[0][2], livePts[0][3]), 0, 1));
+                            dispatchWait(lift.build(), 1500);
+                        }
+                        if (cont != null && contPts != null) {
+                            GestureDescription.Builder lift = new GestureDescription.Builder();
+                            for (int i = 0; i < cont.length; i++) {
+                                lift.addStroke(cont[i].continueStroke(pathAt(contPts[i][2], contPts[i][3]), 0, 1, false));
+                            }
+                            dispatchWait(lift.build(), 1500);
+                        }
+                        live = null;
+                        livePts = null;
+                        cont = null;
+                        contPts = null;
+                        pieces = 0;
+                        firstContFails = 0;
+                        packingTaps = false;
+                        holdBackoffUntil = 0;
+                        longMode = req;
+                        State.log(req ? "Mode tekan lama dinyalakan" : "Mode tekan lama dimatikan: tahanan bersambung dicoba lagi");
+                    }
+                }
                 int[][] want = capHold(holdWant, maxStrokes);
 
                 if (longMode) {
@@ -462,7 +502,9 @@ public class TapService extends AccessibilityService {
                         if (firstContFails >= CONT_FAILS_TO_SWITCH) {
                             longMode = true;
                             holdBackoffUntil = 0;
-                            State.log("Perangkat ini memotong tahanan bersambung: pindah ke mode tekan lama");
+                            // diingat: sesi berikutnya langsung mode tekan lama (tanpa 3x terpotong + jeda 2 detik)
+                            Prefs.get(this).edit().putBoolean(Prefs.LONG_MODE, true).apply();
+                            State.log("Perangkat ini memotong tahanan bersambung: pindah ke mode tekan lama (diingat)");
                         } else {
                             // hanya pembatalan yang mungkin karena sentuhan Anda: beri jalan 2 detik.
                             holdBackoffUntil = State.now() + (r == 0 ? HOLD_BACKOFF_MS : HOLD_RETRY_MS);

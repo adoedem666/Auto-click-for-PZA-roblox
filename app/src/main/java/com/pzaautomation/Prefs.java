@@ -124,6 +124,11 @@ public final class Prefs {
     public static final String HOLD_COUNT = "hold_count";
     /** Tetap menahan saat di dalam bunker (tombol merah Exit Bunker terlihat). */
     public static final String HOLD_INSIDE = "hold_inside";
+    /**
+     * Perangkat ini membatalkan tahanan bersambung, jadi tahan = satu tekanan panjang. Diingat setelah terdeteksi
+     * sekali (dulu dideteksi ulang tiap sesi, dengan 3 kali terpotong + jeda 2 detik). Bisa dimatikan di Lanjutan.
+     */
+    public static final String LONG_MODE = "long_mode";
 
     public static String hk(String field, int i) { return pk(HOLD, field, i); }
 

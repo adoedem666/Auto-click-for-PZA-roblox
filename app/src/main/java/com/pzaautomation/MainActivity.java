@@ -249,6 +249,11 @@ public class MainActivity extends Activity {
         stepper(adv.body, "Batas hijau", "Bagian kotak yang harus hijau terang supaya dianggap tombol.",
                 Prefs.GREEN_PCT, Prefs.D_GREEN_PCT, Prefs.GREEN_STEPS, " %");
         toggle(adv.body, "Gambar terbalik", "Nyalakan hanya kalau gambar di Cek kotak tampak terbalik.", Prefs.FLIP, false);
+        toggle(adv.body, "Mode tekan lama", "Untuk perangkat yang memotong tahanan Hold / Jalan. Menyala sendiri kalau "
+                + "perlu; matikan untuk mendeteksi ulang (mis. setelah ganti perangkat).", Prefs.LONG_MODE, false, on -> {
+                    TapService ts = TapService.instance;
+                    if (ts != null) ts.requestLongMode(on);
+                });
         LinearLayout refBtns = row(adv.body);
         refBtns.setPadding(0, dp(12), 0, 0);
         TextView delE = chip("Hapus contoh Enter", BTN, v -> {
@@ -744,6 +749,12 @@ public class MainActivity extends Activity {
     }
 
     private void toggle(ViewGroup parent, String name, String hint, String key, boolean def) {
+        toggle(parent, name, hint, key, def, null);
+    }
+
+    /** after: dijalankan setelah orangnya mengubah sakelar (bukan saat disamakan dengan nilai dari panel / layanan). */
+    private void toggle(ViewGroup parent, String name, String hint, String key, boolean def,
+                        java.util.function.Consumer<Boolean> after) {
         LinearLayout r = row(parent);
         r.setPadding(0, dp(10), 0, 0);
         LinearLayout col = new LinearLayout(this);
@@ -761,6 +772,7 @@ public class MainActivity extends Activity {
             if (syncing) return;
             sp.edit().putBoolean(key, on).apply();
             State.log(name + ": " + (on ? "ya" : "tidak"));
+            if (after != null) after.accept(on);
         });
         r.addView(sw, wrapLp(12));
         switches.add(new Object[] { sw, key, def });
