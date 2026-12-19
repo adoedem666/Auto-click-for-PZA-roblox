@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.GestureDescription;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
@@ -25,6 +26,7 @@ import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -51,6 +53,8 @@ public class TapService extends AccessibilityService {
     private static final long HOLD_RETRY_MS = 300;      // gagal dikirim / tidak ada jawaban: coba lagi setelah ini
     private static final long SLIDE_MS = 60;            // lama jempol joystick bergeser dari J ke J→
     private static final int CONT_FAILS_TO_SWITCH = 3;
+    /** Tidak ada yang ditahan dan tidak ada ketukan: tunggu ketukan selama ini (Hold / Jalan membangunkan lebih cepat). */
+    private static final long IDLE_POLL_MS = 2000;
 
     // warna
     private static final int BG_PANEL = 0xF2161616, BTN = 0xFF3A3A3A, BTN_GREEN = 0xFF2E7D32;
@@ -134,6 +138,21 @@ public class TapService extends AccessibilityService {
 
     /** Antrean ketukan: Enter Bunker masuk di DEPAN, Auto tap di belakang. */
     private final LinkedBlockingDeque<TapReq> tapQ = new LinkedBlockingDeque<>();
+    /** Bukan ketukan: hanya membangunkan mesin ketuk yang sedang diam (Hold / Jalan baru dinyalakan). */
+    private static final TapReq WAKE_TAP = new TapReq(new float[0][], 1);
+
+    /** Ambil ketukan berikutnya (ms <= 0: tanpa menunggu). null = tidak ada ketukan. */
+    private TapReq pollTap(long ms) throws InterruptedException {
+        TapReq t = ms <= 0 ? tapQ.pollFirst() : tapQ.pollFirst(ms, TimeUnit.MILLISECONDS);
+        while (t == WAKE_TAP) t = tapQ.pollFirst(); // lewati penanda; ketukan asli di belakangnya tidak tertunda
+        return t;
+    }
+
+    /** Lama menunggu ketukan saat tidak ada jari yang ditahan. */
+    private long idlePollMs() {
+        // Hold / Jalan nyala tapi sedang jeda setelah terpotong: periksa lagi seperti biasa (100 ms)
+        return holdWant != null ? 100 : IDLE_POLL_MS;
+    }
     /**
      * Jari yang harus tetap menempel: {xMulai, yMulai, xAkhir, yAkhir}.
      * Titik tahan H: mulai = akhir. Joystick: mulai di J, bergeser ke J→, lalu diam di sana.
@@ -322,7 +341,7 @@ public class TapService extends AccessibilityService {
                             livePts = null;
                             continue;
                         }
-                        TapReq tap = tapQ.pollFirst(100, TimeUnit.MILLISECONDS);
+                        TapReq tap = pollTap(idlePollMs());
                         if (tap == null) continue;
                         GestureDescription.Builder b = new GestureDescription.Builder();
                         addTapStrokes(b, tap, maxStrokes);
@@ -330,7 +349,7 @@ public class TapService extends AccessibilityService {
                         continue;
                     }
                     boolean restart = live == null || !samePts(want, livePts) || livePacking != State.tapOn;
-                    TapReq tap = restart ? tapQ.pollFirst() : tapQ.pollFirst(50, TimeUnit.MILLISECONDS);
+                    TapReq tap = pollTap(restart ? 0 : 50);
                     if (!restart && tap == null) continue;
 
                     // tekan lagi: semua jari menempel + ketukan Enter (kalau ada) + ketukan Auto tap berikutnya
@@ -404,7 +423,7 @@ public class TapService extends AccessibilityService {
                     contPts = null;
                     continue;
                 }
-                TapReq tap = want == null ? tapQ.pollFirst(100, TimeUnit.MILLISECONDS) : tapQ.pollFirst();
+                TapReq tap = pollTap(want == null ? idlePollMs() : 0);
                 if (want == null && tap == null) continue;
 
                 int holdN = want == null ? 0 : want.length;
@@ -476,6 +495,13 @@ public class TapService extends AccessibilityService {
     private void holdLoop() {
         while (alive) {
             try {
+                int gen = State.wakeGen(); // dibaca sebelum memeriksa holdOn / walkOn (lihat State.idle)
+                if (!State.holdOn && !State.walkOn) {
+                    // semua mati: diam sampai ada yang dinyalakan (dulu bangun tiap 250 ms)
+                    holdWant = null;
+                    State.idle(gen, 5000);
+                    continue;
+                }
                 List<int[]> ptrs = new ArrayList<>();
                 SharedPreferences sp = Prefs.get(this);
                 boolean cut = State.now() < holdBackoffUntil;
@@ -503,8 +529,11 @@ public class TapService extends AccessibilityService {
                         State.walkStatus = cut ? "terpotong, jalan lagi sebentar lagi" : "berjalan" + mode;
                     }
                 }
-                holdWant = ptrs.isEmpty() ? null : ptrs.toArray(new int[0][]);
-                Thread.sleep(State.holdOn || State.walkOn ? 100 : 250);
+                int[][] next = ptrs.isEmpty() ? null : ptrs.toArray(new int[0][]);
+                boolean started = holdWant == null && next != null;
+                holdWant = next;
+                if (started) tapQ.offerFirst(WAKE_TAP); // mesin ketuk mungkin sedang diam: mulai menahan sekarang
+                Thread.sleep(100);
             } catch (InterruptedException e) {
                 break;
             } catch (Throwable e) {
@@ -521,9 +550,11 @@ public class TapService extends AccessibilityService {
         int next = 0;
         while (alive) {
             try {
+                int gen = State.wakeGen(); // dibaca sebelum memeriksa tapOn (lihat State.idle)
                 if (!State.tapOn) {
+                    // mati: diam sampai Auto tap dinyalakan (dulu bangun tiap 150 ms)
                     next = 0;
-                    Thread.sleep(150);
+                    State.idle(gen, 5000);
                     continue;
                 }
                 if (packingTaps) {
@@ -641,6 +672,7 @@ public class TapService extends AccessibilityService {
             return;
         }
         CaptureService.sampleReq = which;
+        State.wake();
         if (!State.capturing) {
             // rekam layar belum jalan: minta izin dulu, contoh diambil begitu rekaman mulai
             startActivity(new Intent(this, LaunchActivity.class)
@@ -799,6 +831,44 @@ public class TapService extends AccessibilityService {
         }
     };
 
+    /** Jarak minimal panel dari tepi atas / bawah layar. */
+    private static final int PANEL_EDGE_DP = 8;
+
+    /** Isi panel di bawah judul: tingginya dibatasi supaya seluruh panel muat di layar; sisanya digulir. */
+    private final class PanelScroll extends ScrollView {
+        private final View head;
+
+        PanelScroll(View head) {
+            super(TapService.this);
+            this.head = head;
+            setVerticalScrollBarEnabled(true);
+            setScrollbarFadingEnabled(false);
+            setVerticalFadingEdgeEnabled(true);
+            setFadingEdgeLength(dp(14));
+            setOverScrollMode(OVER_SCROLL_NEVER);
+        }
+
+        @Override
+        protected void onMeasure(int widthSpec, int heightSpec) {
+            int pad = panel != null ? panel.getPaddingTop() + panel.getPaddingBottom() : 0;
+            int cap = realSize().y - dp(PANEL_EDGE_DP) * 2 - head.getMeasuredHeight() - pad;
+            if (MeasureSpec.getMode(heightSpec) != MeasureSpec.UNSPECIFIED) {
+                cap = Math.min(cap, MeasureSpec.getSize(heightSpec));
+            }
+            super.onMeasure(widthSpec, MeasureSpec.makeMeasureSpec(Math.max(dp(96), cap), MeasureSpec.AT_MOST));
+        }
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration c) {
+        super.onConfigurationChanged(c);
+        // layar diputar: ukur ulang panel (batas tinggi ikut berubah) dan jaga semuanya tetap di dalam layar
+        main.post(() -> {
+            if (panel != null && !minimized && !panelHiddenForEdit) panel.requestLayout();
+            if (mini != null) mini.post(() -> keepOnScreen(mini, lpMini));
+        });
+    }
+
     private Runnable toggleFor(int i) {
         switch (i) {
             case 0: return this::toggleHold;
@@ -919,14 +989,26 @@ public class TapService extends AccessibilityService {
         head.addView(close, wrap(6));
         panel.addView(head);
 
+        // isi panel bisa digulir dan tidak lebih tinggi dari layar, jadi bagian bawah tidak terpotong saat landscape
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        PanelScroll scroll = new PanelScroll(head);
+        scroll.addView(body, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        panel.addView(scroll, fill(0));
+        // ukuran panel berubah (layar diputar, "Atur waktu" dibuka / dilipat): geser supaya tetap utuh di layar
+        panel.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if (b - t != ob - ot || r - l != or - ol) v.post(() -> keepOnScreen(panel, panelLp));
+        });
+
         LinearLayout cards1 = row();
         cards1.addView(card(0), weight(0));
         cards1.addView(card(3), weight(5));
         LinearLayout cards2 = row();
         cards2.addView(card(1), weight(0));
         cards2.addView(card(2), weight(5));
-        panel.addView(cards1, fill(2));
-        panel.addView(cards2, fill(5));
+        body.addView(cards1, fill(2));
+        body.addView(cards2, fill(5));
 
         // atur waktu (bisa dilipat supaya panel pendek)
         timesHead = chip("", 11, 0xFF262626, TXT_SEC);
@@ -939,7 +1021,7 @@ public class TapService extends AccessibilityService {
             applyTimesOpen(open);
             panel.post(() -> keepOnScreen(panel, panelLp));
         });
-        panel.addView(timesHead, fill(8));
+        body.addView(timesHead, fill(8));
         timesBox = new LinearLayout(this);
         timesBox.setOrientation(LinearLayout.VERTICAL);
         adjustRow(timesBox, "Enter: lama tap", Prefs.TAP_MS, Prefs.D_TAP_MS, Prefs.TAP_STEPS);
@@ -956,7 +1038,7 @@ public class TapService extends AccessibilityService {
             updatePanel();
         });
         timesBox.addView(modeChip, fill(6));
-        panel.addView(timesBox, fill(0));
+        body.addView(timesBox, fill(0));
         applyTimesOpen(Prefs.get(this).getBoolean(Prefs.PANEL_TIMES, true));
 
         LinearLayout actions = row();
@@ -973,7 +1055,7 @@ public class TapService extends AccessibilityService {
         });
         actions.addView(pos, weight(0));
         actions.addView(insideChip, weight(6));
-        panel.addView(actions, fill(8));
+        body.addView(actions, fill(8));
 
         LinearLayout samples = row();
         TextView sEnter = chip("Simpan Enter", 11, BTN, Color.WHITE);
@@ -982,12 +1064,12 @@ public class TapService extends AccessibilityService {
         sRevive.setOnClickListener(v -> { haptic(v); saveSample(2); });
         samples.addView(sEnter, weight(0));
         samples.addView(sRevive, weight(6));
-        panel.addView(samples, fill(6));
+        body.addView(samples, fill(6));
 
         lastLog = text(10, 0xFF8E8E8E, false);
         lastLog.setSingleLine(true);
         lastLog.setEllipsize(TextUtils.TruncateAt.END);
-        panel.addView(lastLog, fill(6));
+        body.addView(lastLog, fill(6));
     }
 
     private void applyTimesOpen(boolean open) {

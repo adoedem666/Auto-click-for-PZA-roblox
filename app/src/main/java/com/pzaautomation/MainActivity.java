@@ -38,7 +38,7 @@ public class MainActivity extends Activity {
     private final Handler h = new Handler(Looper.getMainLooper());
 
     private TextView crashWarn, holdLine, walkLine, enterLine, tapLine, captureLine, stepA11y, stepNotif, a11yBtn, notifBtn;
-    private TextView boxInfo, logText, errText, refLine;
+    private TextView boxInfo, logText, errText, refLine, restrictedHint, restrictedBtn;
     private LinearLayout setupCard;
     private ImageView boxImage;
     private Bitmap shownBitmap;
@@ -106,23 +106,23 @@ public class MainActivity extends Activity {
         text(setupCard, "Persiapan", 16, TXT, true);
         stepA11y = text(setupCard, "", 13, SEC, false);
         stepA11y.setPadding(0, dp(8), 0, 0);
-        a11yBtn = chip("Buka pengaturan Aksesibilitas", BTN, v -> {
-            try {
-                startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
-            } catch (Exception e) {
-                toast("Buka Pengaturan > Aksesibilitas secara manual.");
-            }
-        });
+        // Tombol ini SELALU tampil dan selalu membuka Aksesibilitas (dulu disembunyikan begitu layanan dianggap aktif,
+        // jadi yang tersisa di tempatnya hanya tombol "setelan terbatas" yang membuka Info aplikasi).
+        a11yBtn = chip("Buka pengaturan Aksesibilitas", BTN, v -> openA11ySettings());
         setupCard.addView(a11yBtn, fillLp(6));
         if (Build.VERSION.SDK_INT >= 33) {
-            TextView restricted = chip("Tombolnya abu-abu? Izinkan \"setelan terbatas\"", BTN, v -> {
+            restrictedHint = text(setupCard, "Sakelar \"" + getString(R.string.a11y_label) + "\" abu-abu / tidak bisa "
+                    + "dinyalakan? Android memblokir aplikasi yang dipasang dari APK. Buka Info aplikasi, ketuk menu ⋮ "
+                    + "(kanan atas) > \"Izinkan setelan terbatas\", lalu kembali ke Aksesibilitas.", 12, MUTED, false);
+            restrictedHint.setPadding(0, dp(10), 0, 0);
+            restrictedBtn = chip("Buka Info aplikasi (setelan terbatas)", BTN, v -> {
                 try {
                     startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                             Uri.parse("package:" + getPackageName())));
-                    toast("Di info aplikasi: menu ⋮ (kanan atas) > \"Izinkan setelan terbatas\".");
+                    toast("Di Info aplikasi: menu ⋮ (kanan atas) > \"Izinkan setelan terbatas\".");
                 } catch (Exception ignored) { }
             });
-            setupCard.addView(restricted, fillLp(6));
+            setupCard.addView(restrictedBtn, fillLp(6));
         }
         stepNotif = text(setupCard, "", 13, SEC, false);
         stepNotif.setPadding(0, dp(10), 0, 0);
@@ -228,11 +228,13 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        State.previewWanted = true; // gambar kotak hanya dibuat selama layar ini terlihat
         h.post(refresher);
     }
 
     @Override
     protected void onPause() {
+        State.previewWanted = false;
         h.removeCallbacks(refresher);
         super.onPause();
     }
@@ -242,7 +244,7 @@ public class MainActivity extends Activity {
     private void openPanel() {
         TapService ts = TapService.instance;
         if (ts == null) {
-            toast("Nyalakan dulu aksesibilitas \"" + getString(R.string.a11y_label) + "\".");
+            openA11ySettings(); // panel butuh layanan aksesibilitas yang berjalan
             return;
         }
         ts.showPanel();
@@ -258,10 +260,21 @@ public class MainActivity extends Activity {
         toast("Semua dihentikan.");
     }
 
-    private boolean a11yOn() {
-        if (TapService.instance != null) return true;
+    private void openA11ySettings() {
+        try {
+            startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+            toast("Nyalakan \"" + getString(R.string.a11y_label) + "\" (kadang ada di bagian \"Aplikasi terpasang\" / "
+                    + "\"Aplikasi yang didownload\").");
+        } catch (Exception e) {
+            toast("Buka Pengaturan > Aksesibilitas secara manual.");
+        }
+    }
+
+    /** 2 = layanan berjalan, 1 = menyala di pengaturan tapi tidak berjalan (sering terjadi setelah update), 0 = mati. */
+    private int a11yState() {
+        if (TapService.instance != null) return 2;
         String s = Settings.Secure.getString(getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
-        return s != null && s.contains(getPackageName() + "/");
+        return s != null && s.contains(getPackageName() + "/") ? 1 : 0;
     }
 
     private boolean notifOk() {
@@ -272,43 +285,52 @@ public class MainActivity extends Activity {
     private void refresh() {
         long crashAt = sp.getLong(CrashLog.LAST_CRASH_AT, 0);
         if (crashAt > 0) {
-            crashWarn.setText("Aplikasi sempat berhenti mendadak. Ketuk tulisan error di paling bawah untuk menyalin, lalu kirim.");
+            setIf(crashWarn, "Aplikasi sempat berhenti mendadak. Ketuk tulisan error di paling bawah untuk menyalin, lalu kirim.");
             crashWarn.setVisibility(View.VISIBLE);
         } else {
             crashWarn.setVisibility(View.GONE);
         }
 
-        holdLine.setText("●  Auto hold: " + (State.holdOn ? "ON — " + State.holdStatus : "OFF")
+        setIf(holdLine, "●  Auto hold: " + (State.holdOn ? "ON — " + State.holdStatus : "OFF")
                 + "   (" + Prefs.holdPoints(sp).size() + " titik)");
         holdLine.setTextColor(State.holdOn ? GREEN_T : SEC);
         String e;
         if (!State.enterOn) e = "OFF";
         else if (!State.capturing) e = "ON — menunggu izin rekam layar";
         else e = "ON — " + State.enterStatus + "  (" + State.enterTaps + "x ketuk)";
-        enterLine.setText("●  Auto Enter Bunker: " + e);
+        setIf(enterLine, "●  Auto Enter Bunker: " + e);
         enterLine.setTextColor(State.enterOn ? (State.capturing ? GREEN_T : ORANGE_T) : SEC);
-        tapLine.setText("\u25CF  Auto tap: " + (State.tapOn ? "ON \u2014 " + State.tapStatus + "  (" + State.tapCount + "x)" : "OFF")
+        setIf(tapLine, "\u25CF  Auto tap: " + (State.tapOn ? "ON \u2014 " + State.tapStatus + "  (" + State.tapCount + "x)" : "OFF")
                 + "   (" + Prefs.points(sp, Prefs.TAP).size() + " titik)");
         tapLine.setTextColor(State.tapOn ? GREEN_T : SEC);
-        walkLine.setText("\u25CF  Jalan: " + (State.walkOn ? "ON \u2014 " + State.walkStatus : "OFF")
+        setIf(walkLine, "\u25CF  Jalan: " + (State.walkOn ? "ON \u2014 " + State.walkStatus : "OFF")
                 + "   (" + (Prefs.walk(sp) != null ? "joystick diatur" : "joystick belum diatur") + ")");
         walkLine.setTextColor(State.walkOn ? GREEN_T : SEC);
         boolean boxSet = sp.getInt(Prefs.BOX_W, 0) >= 10;
-        captureLine.setText("Rekam layar: " + (State.capturing ? "aktif" : "mati")
+        setIf(captureLine, "Rekam layar: " + (State.capturing ? "aktif" : "mati")
                 + "  ·  Kotak: " + (boxSet ? "sudah diatur" : "belum diatur"));
 
-        boolean a = a11yOn(), n = notifOk();
-        stepA11y.setText((a ? "✓ " : "1. ") + "Aksesibilitas \"" + getString(R.string.a11y_label) + "\""
-                + (a ? " aktif" : ": nyalakan (dipakai untuk mengetuk dan panel)"));
-        stepA11y.setTextColor(a ? GREEN_T : ORANGE_T);
-        a11yBtn.setVisibility(a ? View.GONE : View.VISIBLE);
-        stepNotif.setText((n ? "✓ " : "2. ") + (n ? "Notifikasi diizinkan" : "Notifikasi: izinkan (tombol \"Stop semua\")"));
+        int a = a11yState();
+        boolean n = notifOk();
+        String label = "Aksesibilitas \"" + getString(R.string.a11y_label) + "\"";
+        setIf(stepA11y, a == 2 ? "✓ " + label + " aktif"
+                : a == 1 ? "1. " + label + " menyala di pengaturan tapi tidak berjalan. Matikan lalu nyalakan lagi."
+                : "1. " + label + ": nyalakan (dipakai untuk mengetuk dan panel)");
+        stepA11y.setTextColor(a == 2 ? GREEN_T : ORANGE_T);
+        setIf(a11yBtn, a == 2 ? "Pengaturan Aksesibilitas" : "Buka pengaturan Aksesibilitas");
+        if (restrictedBtn != null) {
+            // hanya perlu kalau sakelarnya belum bisa dinyalakan
+            int vis = a == 0 ? View.VISIBLE : View.GONE;
+            restrictedHint.setVisibility(vis);
+            restrictedBtn.setVisibility(vis);
+        }
+        setIf(stepNotif, (n ? "✓ " : "2. ") + (n ? "Notifikasi diizinkan" : "Notifikasi: izinkan (tombol \"Stop semua\")"));
         stepNotif.setTextColor(n ? GREEN_T : ORANGE_T);
         notifBtn.setVisibility(n ? View.GONE : View.VISIBLE);
 
-        boolean hasE = Prefs.decode(sp.getString(Prefs.REF_ENTER, null)) != null;
-        boolean hasR = Prefs.decode(sp.getString(Prefs.REF_REVIVE, null)) != null;
-        refLine.setText((hasE ? "✓ Contoh Enter tersimpan" : "✗ Contoh Enter belum ada (wajib)") + "   ·   "
+        boolean hasE = Prefs.hasRef(sp, Prefs.REF_ENTER);
+        boolean hasR = Prefs.hasRef(sp, Prefs.REF_REVIVE);
+        setIf(refLine, (hasE ? "✓ Contoh Enter tersimpan" : "✗ Contoh Enter belum ada (wajib)") + "   ·   "
                 + (hasR ? "✓ Contoh Revive tersimpan" : "Contoh Revive belum ada"));
         refLine.setTextColor(hasE ? (hasR ? GREEN_T : SEC) : ORANGE_T);
 
@@ -318,7 +340,7 @@ public class MainActivity extends Activity {
             boxImage.setImageBitmap(bm);
         }
         if (!State.enterOn || !State.capturing) {
-            boxInfo.setText("Nyalakan Auto Enter Bunker untuk melihat isi kotak.");
+            setIf(boxInfo, "Nyalakan Auto Enter Bunker untuk melihat isi kotak.");
         } else {
             int min = sp.getInt(Prefs.GREEN_PCT, Prefs.D_GREEN_PCT);
             String verdict;
@@ -329,7 +351,7 @@ public class MainActivity extends Activity {
             String match = State.matchEnter < 0 ? "" : "\nMirip Enter " + State.matchEnter + "% (minimal "
                     + sp.getInt(Prefs.MIN_MATCH, Prefs.D_MIN_MATCH) + "%)"
                     + (State.matchRevive >= 0 ? "  ·  mirip Revive " + State.matchRevive + "%" : "");
-            boxInfo.setText("Hijau " + State.greenPct + "% (batas " + min + "%)  ·  Merah " + State.redPct
+            setIf(boxInfo, "Hijau " + State.greenPct + "% (batas " + min + "%)  ·  Merah " + State.redPct
                     + "%" + match + "\n→ " + verdict);
         }
 
@@ -343,7 +365,7 @@ public class MainActivity extends Activity {
         if (crashAt > 0 || !err.isEmpty()) {
             String first = crashAt > 0 ? sp.getString(CrashLog.LAST_CRASH, "") : err;
             int nl = first.indexOf('\n', first.indexOf('\n') + 1);
-            errText.setText("Error terakhir (ketuk untuk salin & hapus):\n" + (nl > 0 ? first.substring(0, nl) : first));
+            setIf(errText, "Error terakhir (ketuk untuk salin & hapus):\n" + (nl > 0 ? first.substring(0, nl) : first));
             errText.setVisibility(View.VISIBLE);
         } else {
             errText.setVisibility(View.GONE);
@@ -354,6 +376,11 @@ public class MainActivity extends Activity {
 
     private int dp(float v) {
         return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+
+    /** Ganti teks hanya kalau berubah: setText selalu memicu tata letak ulang seluruh layar (dulu tiap 0,5 detik). */
+    private static void setIf(TextView t, String s) {
+        if (!s.contentEquals(t.getText())) t.setText(s);
     }
 
     private String versionName() {

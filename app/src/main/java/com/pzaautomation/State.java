@@ -41,6 +41,8 @@ public final class State {
 
     /** Gambar kotak terakhir (untuk dicek di aplikasi). */
     public static volatile android.graphics.Bitmap boxPreview = null;
+    /** Layar aplikasi sedang terlihat: hanya saat itu gambar kotak dibuat (hemat memori). */
+    public static volatile boolean previewWanted = false;
 
     /** Berapa kali tahanan terpotong sejak Auto hold dinyalakan. */
     public static volatile int holdCuts = 0;
@@ -51,6 +53,7 @@ public final class State {
         if (on) holdCuts = 0;
         holdStatus = "";
         log("Auto hold " + (on ? "nyala" : "mati"));
+        wake();
     }
 
     public static void setEnter(boolean on) {
@@ -59,6 +62,7 @@ public final class State {
         enterStatus = "";
         if (on) enterTaps = 0;
         log("Auto Enter Bunker " + (on ? "nyala" : "mati"));
+        wake();
     }
 
     public static void setTap(boolean on) {
@@ -67,6 +71,7 @@ public final class State {
         tapStatus = "";
         if (on) tapCount = 0;
         log("Auto tap " + (on ? "nyala" : "mati"));
+        wake();
     }
 
     public static void setWalk(boolean on) {
@@ -74,6 +79,36 @@ public final class State {
         walkOn = on;
         walkStatus = "";
         log("Jalan " + (on ? "nyala" : "mati"));
+        wake();
+    }
+
+    // ------------------------------------------------------------------ bangun dari diam
+    // Saat semua fitur mati, thread latar tidur di sini (bukan bangun berkali-kali tiap detik),
+    // dan langsung dibangunkan begitu ada yang dinyalakan.
+    // Pola pakai:  int g = State.wakeGen();  if (tidak ada kerja) { State.idle(g, ms); continue; }
+    // (wakeGen dibaca SEBELUM memeriksa keadaan, jadi wake() di antaranya tidak terlewat.)
+    private static final Object WAKE = new Object();
+    private static int wakeGen = 0;
+
+    public static int wakeGen() {
+        synchronized (WAKE) {
+            return wakeGen;
+        }
+    }
+
+    /** Bangunkan semua thread yang sedang diam (ada yang dinyalakan / ada permintaan baru). */
+    public static void wake() {
+        synchronized (WAKE) {
+            wakeGen++;
+            WAKE.notifyAll();
+        }
+    }
+
+    /** Diam sampai wake() (sejak gen dibaca) atau paling lama ms. Pemanggil memeriksa ulang keadaannya setelah ini. */
+    public static void idle(int gen, long ms) throws InterruptedException {
+        synchronized (WAKE) {
+            if (wakeGen == gen) WAKE.wait(ms);
+        }
     }
 
     public static void stopAll() {

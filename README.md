@@ -26,13 +26,13 @@ In the app: minimum match with the Enter sample (default 75%), check interval (d
 ## Setup
 
 1. Install the APK. The package name is new (`com.pzaautomation`), so the old **Bunker Helper** app is a separate app: uninstall it.
-2. Open PZAautomation and turn on the accessibility service **"PZAautomation (ketuk otomatis)"**.
+2. Open PZAautomation and turn on the accessibility service **"PZAautomation (ketuk otomatis)"** (button **Buka pengaturan Aksesibilitas**). If the switch is grey (Android 13+, app installed from an APK), use **Buka Info aplikasi (setelan terbatas)**: menu ⋮ > *Allow restricted settings*, then go back to Accessibility. If the app says the service is on but not running (can happen after installing an update), turn it off and on again.
 3. Tap **Tampilkan panel di atas game** and open Roblox.
 4. On the panel, tap **Atur posisi**: use − / + titik for the number of hold points, drag **H1..H5** (purple, held), **A1..A5** (blue, auto tap) and the joystick **J / J→** (teal) into place, and move or resize the **yellow box** over where the Enter Bunker button appears (a bit bigger than the button is fine). Tap **Selesai**.
 5. Save the button samples from the panel: when **Enter Bunker** is showing inside the yellow box, tap **Simpan Enter** (required). When you die and **Revive** shows, tap **Simpan Revive** (recommended). This is a one-time step; the samples stay saved. Matching is not text reading, it's just a tiny pattern compare, so it adds no noticeable load.
 6. Tap the **Hold**, **Jalan**, **Enter** and **Tap** cards to turn them on. The first time Enter Bunker is turned on, Android asks for screen capture once per session: allow it.
 
-Card colours: green = running, orange = waiting, grey = off. **—** shrinks the panel to a small bar: tap **Hold / Jalan / Enter / Tap** on it to turn each on or off, **⤢** opens the panel, drag **⠇** to move it. **✕** stops everything.
+Card colours: green = running, orange = waiting, grey = off. **—** shrinks the panel to a small bar: tap **Hold / Jalan / Enter / Tap** on it to turn each on or off, **⤢** opens the panel, drag **⠇** to move it. **✕** stops everything. The panel never runs past the top or bottom of the screen: when it's taller than the screen (landscape), the part under the title scrolls.
 
 The app's **Cek kotak** section shows what the box sees (green % / red %, how much it looks like Enter / Revive) for checking the box position.
 

@@ -54,6 +54,18 @@ public class CaptureService extends Service {
     private volatile boolean alive = false;
     private int realW, realH, capW, capH, dpi;
     private boolean paused = false;
+    /** Ukuran layar mungkin berubah (diputar): diperiksa hanya kalau ini nyala, atau paling lama tiap 2 detik. */
+    private volatile boolean sizeDirty = false;
+    private long sizeCheckedAt = 0;
+    private final Prefs.RefCache refEnterCache = new Prefs.RefCache(), refReviveCache = new Prefs.RefCache();
+
+    private final DisplayManager.DisplayListener displayListener = new DisplayManager.DisplayListener() {
+        @Override public void onDisplayAdded(int id) { }
+        @Override public void onDisplayRemoved(int id) { }
+        @Override public void onDisplayChanged(int id) {
+            if (id == Display.DEFAULT_DISPLAY) sizeDirty = true;
+        }
+    };
 
     @Override
     public IBinder onBind(Intent intent) { return null; }
@@ -144,6 +156,8 @@ public class CaptureService extends Service {
         }
         instance = null;
         if (engine != null) engine.interrupt();
+        try { ((DisplayManager) getSystemService(DISPLAY_SERVICE)).unregisterDisplayListener(displayListener); }
+        catch (Exception ignored) { }
         try { if (vd != null) vd.release(); } catch (Exception ignored) { }
         try { if (reader != null) reader.close(); } catch (Exception ignored) { }
         try { if (projection != null) projection.stop(); } catch (Exception ignored) { }
@@ -178,10 +192,16 @@ public class CaptureService extends Service {
         reader = ImageReader.newInstance(capW, capH, PixelFormat.RGBA_8888, 2);
         vd = projection.createVirtualDisplay("pza-capture", capW, capH, dpi,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader.getSurface(), null, null);
+        sizeCheckedAt = State.now();
+        ((DisplayManager) getSystemService(DISPLAY_SERVICE)).registerDisplayListener(displayListener, main);
     }
 
     /** Layar diputar / ukurannya berubah: sesuaikan rekaman. */
     private synchronized void checkSize() {
+        long now = State.now();
+        if (!sizeDirty && now - sizeCheckedAt < 2000) return;
+        sizeDirty = false;
+        sizeCheckedAt = now;
         Point p = realSize();
         if (p.x == realW && p.y == realH) return;
         computeSizes();
@@ -233,6 +253,7 @@ public class CaptureService extends Service {
     private int[] pxBuf = new int[0];
     private byte[] rowBuf = new byte[0];
     private int[] colCnt = new int[0], rowCnt = new int[0];
+    private final int[] cellTot = new int[Prefs.GRID_W * Prefs.GRID_H], cellNon = new int[Prefs.GRID_W * Prefs.GRID_H];
     // hasil scan terakhir
     private int greenPct, redPct;
     private boolean featOk;                       // tombol hijau ditemukan dan polanya terbaca
@@ -302,7 +323,9 @@ public class CaptureService extends Service {
         if (x0 >= cw || y0 >= ch || bw < 12 || bh < 5) return false;
 
         final int GW = Prefs.GRID_W, GH = Prefs.GRID_H;
-        int[] tot = new int[GW * GH], non = new int[GW * GH];
+        int[] tot = cellTot, non = cellNon;
+        java.util.Arrays.fill(tot, 0);
+        java.util.Arrays.fill(non, 0);
         for (int y = y0; y <= y1; y++) {
             int gy = (y - y0) * GH / bh;
             for (int x = x0; x <= x1; x++) {
@@ -384,6 +407,7 @@ public class CaptureService extends Service {
         long lastTapAt = 0, lastPreview = 0;
         while (alive) {
             long start = State.now();
+            int gen = State.wakeGen(); // dibaca sebelum memeriksa permintaan / Auto Enter (lihat State.idle)
             SharedPreferences sp = Prefs.get(this);
             int checkMs = Math.max(20, sp.getInt(Prefs.CHECK_MS, Prefs.D_CHECK_MS));
             try {
@@ -399,7 +423,8 @@ public class CaptureService extends Service {
                     State.isEnter = false;
                     visible = false;
                     appearanceTapped = false;
-                    Thread.sleep(150);
+                    // diam sampai Auto Enter dinyalakan / ada permintaan simpan contoh (dulu bangun tiap 150 ms)
+                    State.idle(gen, 5000);
                     continue;
                 }
                 setPaused(false);
@@ -410,13 +435,13 @@ public class CaptureService extends Service {
                     Thread.sleep(300);
                     continue;
                 }
-                byte[] refE = Prefs.decode(sp.getString(Prefs.REF_ENTER, null));
+                byte[] refE = refEnterCache.get(sp, Prefs.REF_ENTER);
                 if (refE == null) {
                     State.enterStatus = "simpan contoh Enter dulu";
                     Thread.sleep(300);
                     continue;
                 }
-                byte[] refR = Prefs.decode(sp.getString(Prefs.REF_REVIVE, null));
+                byte[] refR = refReviveCache.get(sp, Prefs.REF_REVIVE);
                 int minPct = Math.max(1, sp.getInt(Prefs.GREEN_PCT, Prefs.D_GREEN_PCT));
                 int minMatch = sp.getInt(Prefs.MIN_MATCH, Prefs.D_MIN_MATCH);
                 boolean green = false;
@@ -448,7 +473,7 @@ public class CaptureService extends Service {
                         otherLogged = false;
                     }
                     long now = State.now();
-                    if (now - lastPreview > 1000) {
+                    if (State.previewWanted && now - lastPreview > 1000) {
                         lastPreview = now;
                         int cw = box.width(), ch = box.height();
                         State.boxPreview = Bitmap.createBitmap(pxBuf, 0, cw, cw, ch, Bitmap.Config.ARGB_8888);

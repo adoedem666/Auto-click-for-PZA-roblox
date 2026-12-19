@@ -10,8 +10,16 @@ import java.util.List;
 public final class Prefs {
     private Prefs() { }
 
+    private static volatile SharedPreferences cached;
+
+    /** Disimpan sekali: dipanggil berkali-kali per detik dari thread ketuk / rekam layar. */
     public static SharedPreferences get(Context c) {
-        return c.getApplicationContext().getSharedPreferences("pza", Context.MODE_PRIVATE);
+        SharedPreferences sp = cached;
+        if (sp == null) {
+            sp = c.getApplicationContext().getSharedPreferences("pza", Context.MODE_PRIVATE);
+            cached = sp;
+        }
+        return sp;
     }
 
     // ------------------------------------------------------------------ Auto Enter Bunker
@@ -52,6 +60,28 @@ public final class Prefs {
             sb.append(Character.forDigit(v >> 4, 16)).append(Character.forDigit(v & 15, 16));
         }
         return sb.toString();
+    }
+
+    /** Ada contoh tersimpan (tanpa mengurai isinya). */
+    public static boolean hasRef(SharedPreferences sp, String key) {
+        String s = sp.getString(key, null);
+        return s != null && s.length() == GRID_W * GRID_H * 2;
+    }
+
+    /** Contoh yang sudah diurai, diurai ulang hanya kalau isinya berubah (dulu tiap gambar, ~12x per detik). */
+    public static final class RefCache {
+        private String src;
+        private byte[] val;
+
+        public byte[] get(SharedPreferences sp, String key) {
+            String s = sp.getString(key, null);
+            //noinspection StringEquality : objek yang sama = belum berubah sejak terakhir diurai
+            if (s != src) {
+                src = s;
+                val = decode(s);
+            }
+            return val;
+        }
     }
 
     /** null kalau belum ada / rusak. */
