@@ -250,7 +250,10 @@ public class CaptureService extends Service {
         return r;
     }
 
+    /** Warna asli kotak: hanya diisi kalau gambar pratinjau sedang dibuat (lihat keepPx di scanBox). */
     private int[] pxBuf = new int[0];
+    /** 1 = piksel hijau tombol, 0 = bukan. Cukup ini untuk pola tombol (dulu warna penuh tiap piksel tiap gambar). */
+    private byte[] greenMask = new byte[0];
     private byte[] rowBuf = new byte[0];
     private int[] colCnt = new int[0], rowCnt = new int[0];
     private final int[] cellTot = new int[Prefs.GRID_W * Prefs.GRID_H], cellNon = new int[Prefs.GRID_W * Prefs.GRID_H];
@@ -266,13 +269,14 @@ public class CaptureService extends Service {
     }
 
     /** Baca hanya kotak dari gambar rekaman: persen hijau / merah, lalu bentuk tombol dan pola tulisannya. */
-    private void scanBox(Image img, Rect c, boolean flip) {
+    private void scanBox(Image img, Rect c, boolean flip, boolean keepPx) {
         int w = img.getWidth(), h = img.getHeight();
         Image.Plane pl = img.getPlanes()[0];
         ByteBuffer buf = pl.getBuffer().duplicate();
         int rs = pl.getRowStride(), ps = pl.getPixelStride();
         int cw = c.width(), ch = c.height();
-        if (pxBuf.length < cw * ch) pxBuf = new int[cw * ch];
+        if (keepPx && pxBuf.length < cw * ch) pxBuf = new int[cw * ch];
+        if (greenMask.length < cw * ch) greenMask = new byte[cw * ch];
         if (rowBuf.length < cw * ps) rowBuf = new byte[cw * ps];
         if (colCnt.length < cw) colCnt = new int[cw];
         if (rowCnt.length < ch) rowCnt = new int[ch];
@@ -288,13 +292,16 @@ public class CaptureService extends Service {
                 int o = k * ps;
                 int r = rowBuf[o] & 0xFF, g = rowBuf[o + 1] & 0xFF, b = rowBuf[o + 2] & 0xFF;
                 int x = flip ? cw - 1 - k : k;
-                pxBuf[y * cw + x] = 0xFF000000 | (r << 16) | (g << 8) | b;
+                int i = y * cw + x;
+                if (keepPx) pxBuf[i] = 0xFF000000 | (r << 16) | (g << 8) | b;
                 if (isGreen(r, g, b)) {
+                    greenMask[i] = 1;
                     green++;
                     colCnt[x]++;
                     rowCnt[y]++;
-                } else if (r >= 170 && g <= 80 && b <= 80) {
-                    red++; // merah tombol Exit Bunker
+                } else {
+                    greenMask[i] = 0;
+                    if (r >= 170 && g <= 80 && b <= 80) red++; // merah tombol Exit Bunker
                 }
             }
         }
@@ -326,14 +333,13 @@ public class CaptureService extends Service {
         int[] tot = cellTot, non = cellNon;
         java.util.Arrays.fill(tot, 0);
         java.util.Arrays.fill(non, 0);
+        byte[] mask = greenMask;
         for (int y = y0; y <= y1; y++) {
-            int gy = (y - y0) * GH / bh;
+            int row = (y - y0) * GH / bh * GW, base = y * cw;
             for (int x = x0; x <= x1; x++) {
-                int gx = (x - x0) * GW / bw;
-                int p = pxBuf[y * cw + x];
-                int cell = gy * GW + gx;
+                int cell = row + (x - x0) * GW / bw;
                 tot[cell]++;
-                if (!isGreen((p >> 16) & 0xFF, (p >> 8) & 0xFF, p & 0xFF)) non[cell]++;
+                if (mask[base + x] == 0) non[cell]++;
             }
         }
         for (int i = 0; i < feat.length; i++) {
@@ -375,7 +381,7 @@ public class CaptureService extends Service {
             return;
         }
         try {
-            scanBox(img, box, sp.getBoolean(Prefs.FLIP, false));
+            scanBox(img, box, sp.getBoolean(Prefs.FLIP, false), false);
         } finally {
             img.close();
         }
@@ -455,8 +461,10 @@ public class CaptureService extends Service {
 
                 Image img = acquire();
                 if (img != null) {
+                    // warna asli hanya disalin kalau gambar pratinjau dibuat dari gambar ini (Cek kotak terbuka)
+                    boolean preview = State.previewWanted && State.now() - lastPreview > 1000;
                     try {
-                        scanBox(img, box, sp.getBoolean(Prefs.FLIP, false));
+                        scanBox(img, box, sp.getBoolean(Prefs.FLIP, false), preview);
                     } finally {
                         img.close();
                     }
@@ -479,9 +487,8 @@ public class CaptureService extends Service {
                     } else if (!green) {
                         otherLogged = false;
                     }
-                    long now = State.now();
-                    if (State.previewWanted && now - lastPreview > 1000) {
-                        lastPreview = now;
+                    if (preview) {
+                        lastPreview = State.now();
                         int cw = box.width(), ch = box.height();
                         State.boxPreview = Bitmap.createBitmap(pxBuf, 0, cw, cw, ch, Bitmap.Config.ARGB_8888);
                     }

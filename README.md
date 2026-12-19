@@ -38,6 +38,6 @@ The app's **Cek kotak** row shows what the box sees (green % / red %, how much i
 
 ## Build
 
-GitHub Actions builds the APK on every push (artifact **PZAautomation-apk**). Locally: `gradle assembleDebug` (Java 17, Android SDK 35).
+GitHub Actions builds the APK on every push (artifact **PZAautomation-apk**). Since 1.9 it's an optimized release build (R8, not debuggable), signed with the same key as before, so it installs over older versions and keeps settings. Locally: `gradle assembleRelease` (Java 17, Android SDK 35).
 
 Markers whose saved spot is off-screen (for example when Atur posisi is opened in portrait) are shown at the nearest edge; their saved spot only changes if you drag them.

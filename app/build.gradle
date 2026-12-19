@@ -10,8 +10,8 @@ android {
         applicationId "com.pzaautomation"
         minSdk 26
         targetSdk 34
-        versionCode 9
-        versionName "1.8"
+        versionCode 10
+        versionName "1.9"
     }
 
     // Kunci tetap: setiap APK baru ditandatangani dengan kunci yang SAMA,
@@ -29,9 +29,18 @@ android {
         debug {
             signingConfig signingConfigs.debug
         }
+        // APK yang dibagikan = release: kode dioptimalkan penuh oleh Android (build debug sengaja dibuat lebih lambat
+        // supaya bisa di-debug) dan dirampingkan oleh R8. Kuncinya sama, jadi tetap bisa dipasang menimpa versi lama.
         release {
-            minifyEnabled false
+            signingConfig signingConfigs.debug
+            minifyEnabled true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
+    }
+
+    lint {
+        // build debug juga tidak menjalankan lint; jangan sampai pemeriksaan gaya menggagalkan APK
+        checkReleaseBuilds false
     }
 
     compileOptions {

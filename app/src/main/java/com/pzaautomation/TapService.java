@@ -818,7 +818,7 @@ public class TapService extends AccessibilityService {
     private final LinearLayout[] cardBox = new LinearLayout[4];
     private final TextView[] cardPill = new TextView[4], cardSt = new TextView[4];
     private final int[] shownLevel = { -1, -1, -1, -1 };
-    private int shownInside = -1, shownMode = -1;
+    private int shownInside = -1, shownMode = -1, shownLogVer = -1;
     /** Nilai ms yang tampil di panel, diperbarui kalau diubah dari aplikasi. */
     private final List<Object[]> adjusters = new ArrayList<>();
 
@@ -1000,6 +1000,7 @@ public class TapService extends AccessibilityService {
         Arrays.fill(shownLevel, -1);
         shownInside = -1;
         shownMode = -1;
+        shownLogVer = -1;
         adjusters.clear();
         panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
@@ -1112,6 +1113,12 @@ public class TapService extends AccessibilityService {
     private void applySettingsOpen(boolean open) {
         settingsBox.setVisibility(open ? View.VISIBLE : View.GONE);
         settingsHead.setText("Pengaturan " + (open ? "\u25B4" : "\u25BE"));
+        if (open && !adjusters.isEmpty()) {
+            SharedPreferences sp = Prefs.get(this);
+            for (Object[] a : adjusters) {
+                setIf((TextView) a[0], sp.getInt((String) a[1], (Integer) a[2]) + " ms");
+            }
+        }
     }
 
     private void savePanelPos() {
@@ -1183,11 +1190,19 @@ public class TapService extends AccessibilityService {
             modeChip.setText(mode == 1 ? "Tap: bersamaan (semua titik)" : "Tap: satu per satu (A1, A2, ...)");
             modeChip.setBackground(rounded(BTN, 10));
         }
-        for (Object[] a : adjusters) {
-            setIf((TextView) a[0], sp.getInt((String) a[1], (Integer) a[2]) + " ms");
+        // angka di "Pengaturan" hanya diperbarui kalau bagian itu terbuka (dibuka = langsung diperbarui, lihat applySettingsOpen)
+        if (settingsBox.getVisibility() == View.VISIBLE) {
+            for (Object[] a : adjusters) {
+                setIf((TextView) a[0], sp.getInt((String) a[1], (Integer) a[2]) + " ms");
+            }
         }
-        String l = State.logTail(1);
-        setIf(lastLog, l.isEmpty() ? "-" : l);
+        // baris catatan: hanya kalau ada catatan baru (dulu teksnya dibuat ulang ~3x per detik)
+        int lv2 = State.logVersion;
+        if (lv2 != shownLogVer) {
+            shownLogVer = lv2;
+            String l = State.logTail(1);
+            setIf(lastLog, l.isEmpty() ? "-" : l);
+        }
     }
 
     // ================================================================== bar kecil (panel diperkecil)
