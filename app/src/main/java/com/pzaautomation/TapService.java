@@ -55,6 +55,8 @@ public class TapService extends AccessibilityService {
     private static final int CONT_FAILS_TO_SWITCH = 3;
     /** Tidak ada yang ditahan dan tidak ada ketukan: tunggu ketukan selama ini (Hold / Jalan membangunkan lebih cepat). */
     private static final long IDLE_POLL_MS = 2000;
+    /** Tinggi tombol bar kecil (dp); tombolnya berbentuk pil (sudut = setengah tinggi). */
+    private static final int MINI_H = 44;
 
     // warna
     private static final int BG_PANEL = 0xF2161616, BTN = 0xFF3A3A3A, BTN_GREEN = 0xFF2E7D32;
@@ -125,6 +127,8 @@ public class TapService extends AccessibilityService {
     private static final class TapReq {
         final float[][] pts;
         final long dur;
+        /** Kapan gerakan berisi ketukan ini dikirim ke Android (State.now), untuk catatan waktu. */
+        volatile long sentAt;
         final CountDownLatch done = new CountDownLatch(1);
         volatile boolean ok;
 
@@ -192,8 +196,15 @@ public class TapService extends AccessibilityService {
             Thread.currentThread().interrupt();
             return false;
         }
+        if (first) {
+            lastEnterSentAt = r.sentAt;
+            lastEnterDoneAt = State.now();
+        }
         return r.ok;
     }
+
+    /** Ketukan Enter terakhir: kapan dikirim ke Android dan kapan selesai (State.now), untuk catatan waktu. */
+    public volatile long lastEnterSentAt, lastEnterDoneAt;
 
     private static Path pathAt(float x, float y) {
         Path p = new Path();
@@ -387,6 +398,7 @@ public class TapService extends AccessibilityService {
                         if (tap == null) continue;
                         GestureDescription.Builder b = new GestureDescription.Builder();
                         addTapStrokes(b, tap, maxStrokes);
+                        tap.sentAt = State.now();
                         tap.finish(dispatchWait(b.build(), tap.dur + 1500) == 1);
                         continue;
                     }
@@ -430,6 +442,7 @@ public class TapService extends AccessibilityService {
                             b.addStroke(new GestureDescription.StrokeDescription(pathAt(q[0], q[1]), (long) r * every, press));
                         }
                     }
+                    if (tap != null) tap.sentAt = State.now();
                     live = dispatchAsync(b.build());
                     live.start = State.now();
                     live.every = every;
@@ -480,7 +493,10 @@ public class TapService extends AccessibilityService {
                             : new GestureDescription.StrokeDescription(firstPiecePath(want[i]), 0, seg, true);
                     b.addStroke(next[i]);
                 }
-                if (tap != null) addTapStrokes(b, tap, maxStrokes - holdN);
+                if (tap != null) {
+                    addTapStrokes(b, tap, maxStrokes - holdN);
+                    tap.sentAt = State.now();
+                }
 
                 int r = dispatchWait(b.build(), seg + 1500);
                 if (r == 1) {
@@ -1256,7 +1272,7 @@ public class TapService extends AccessibilityService {
     private boolean minimized = false;
 
     /**
-     * Bar kecil: [⠇ geser] [Hold] [Jalan] [Enter] [Tap] [⤢ buka panel].
+     * Bar kecil: [⠇ geser] [Hold] [Jalan] [Enter] [Tap] [⌄ buka panel]. Tombol berbentuk pil, ujung bar bulat.
      * Ketuk tombolnya = nyala / mati. Warna: hijau = jalan, oranye = menunggu, abu-abu = mati.
      */
     private void minimizePanel() {
@@ -1268,7 +1284,7 @@ public class TapService extends AccessibilityService {
 
         mini = row();
         mini.setPadding(dp(5), dp(5), dp(5), dp(5));
-        mini.setBackground(rounded(BG_PANEL, 16));
+        mini.setBackground(rounded(BG_PANEL, MINI_H / 2f + 5)); // bulat penuh di kedua ujung
         TextView grip = chip("\u283F", 16, 0x00000000, 0xFF8E8E8E);
         grip.setPadding(dp(4), 0, dp(4), 0);
         grip.setMinHeight(dp(44));
@@ -1282,13 +1298,14 @@ public class TapService extends AccessibilityService {
             TextView b = squareBtn(NAMES[i], 14, CARD_OFF);
             b.setMinWidth(dp(64));
             b.setMinimumWidth(dp(64));
-            b.setPadding(dp(12), 0, dp(12), 0);
+            b.setPadding(dp(14), 0, dp(14), 0);
+            b.setBackground(rounded(CARD_OFF, MINI_H / 2f)); // pil
             final Runnable act = toggleFor(i);
             b.setOnClickListener(v -> { haptic(v); act.run(); });
             miniBtn[i] = b;
             mini.addView(b, wrap(j == 0 ? 2 : 6));
         }
-        TextView open = squareBtn("\u2922", 17, BTN);
+        RoundChevron open = new RoundChevron(this, BTN, Color.WHITE, MINI_H);
         open.setContentDescription("Buka panel");
         open.setOnClickListener(v -> { haptic(v); restorePanel(); });
         mini.addView(open, wrap(6));
@@ -1314,7 +1331,7 @@ public class TapService extends AccessibilityService {
             if (lv[i] == miniShown[i]) continue;
             miniShown[i] = lv[i];
             // warna sama dengan kartu panel (oranye lama #B26A00 terlalu terang untuk teks putih)
-            miniBtn[i].setBackground(rounded(lv[i] == 1 ? BTN_GREEN : (lv[i] == 2 ? CARD_WAIT : CARD_OFF), 12));
+            miniBtn[i].setBackground(rounded(lv[i] == 1 ? BTN_GREEN : (lv[i] == 2 ? CARD_WAIT : CARD_OFF), MINI_H / 2f));
             miniBtn[i].setTextColor(lv[i] == 0 ? 0xFF9E9E9E : Color.WHITE);
         }
     }

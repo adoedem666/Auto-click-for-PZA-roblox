@@ -59,6 +59,26 @@ public class CaptureService extends Service {
     private long sizeCheckedAt = 0;
     private final Prefs.RefCache refEnterCache = new Prefs.RefCache(), refReviveCache = new Prefs.RefCache();
 
+    // gambar baru dari layar -> mesin langsung bangun (dulu: periksa tiap 80 ms walau belum ada gambar baru)
+    private final Object frameLock = new Object();
+    private boolean frameReady = false;
+    private android.os.HandlerThread frameThread;
+    private Handler frameHandler;
+    private final ImageReader.OnImageAvailableListener frameListener = r -> {
+        synchronized (frameLock) {
+            frameReady = true;
+            frameLock.notifyAll();
+        }
+    };
+
+    /** Tunggu sampai ada gambar baru dari layar (paling lama ms). */
+    private void waitFrame(long ms) throws InterruptedException {
+        synchronized (frameLock) {
+            if (!frameReady) frameLock.wait(ms);
+            frameReady = false;
+        }
+    }
+
     private final DisplayManager.DisplayListener displayListener = new DisplayManager.DisplayListener() {
         @Override public void onDisplayAdded(int id) { }
         @Override public void onDisplayRemoved(int id) { }
@@ -161,6 +181,7 @@ public class CaptureService extends Service {
         try { if (vd != null) vd.release(); } catch (Exception ignored) { }
         try { if (reader != null) reader.close(); } catch (Exception ignored) { }
         try { if (projection != null) projection.stop(); } catch (Exception ignored) { }
+        if (frameThread != null) frameThread.quitSafely();
         vd = null;
         reader = null;
         projection = null;
@@ -189,7 +210,11 @@ public class CaptureService extends Service {
 
     private void setupCapture() {
         computeSizes();
+        frameThread = new android.os.HandlerThread("frames");
+        frameThread.start();
+        frameHandler = new Handler(frameThread.getLooper());
         reader = ImageReader.newInstance(capW, capH, PixelFormat.RGBA_8888, 2);
+        reader.setOnImageAvailableListener(frameListener, frameHandler);
         vd = projection.createVirtualDisplay("pza-capture", capW, capH, dpi,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader.getSurface(), null, null);
         sizeCheckedAt = State.now();
@@ -207,6 +232,7 @@ public class CaptureService extends Service {
         computeSizes();
         ImageReader old = reader;
         reader = ImageReader.newInstance(capW, capH, PixelFormat.RGBA_8888, 2);
+        reader.setOnImageAvailableListener(frameListener, frameHandler);
         vd.resize(capW, capH, dpi);
         vd.setSurface(paused ? null : reader.getSurface());
         try { old.close(); } catch (Exception ignored) { }
@@ -413,11 +439,15 @@ public class CaptureService extends Service {
         boolean appearanceTapped = false, otherLogged = false;
         int freshGreenSinceTap = 0;
         long lastTapAt = 0, lastPreview = 0;
+        // catatan waktu (ms): kapan Enter Bunker pertama terlihat, berapa kali diketuk, gambar per detik
+        long seenAt = 0, frameAt = 0, fpsFrom = State.now();
+        int tapsNow = 0, fpsCount = 0, fps = 0, lagMs = -1;
         while (alive) {
             long start = State.now();
             int gen = State.wakeGen(); // dibaca sebelum memeriksa permintaan / Auto Enter (lihat State.idle)
             SharedPreferences sp = Prefs.get(this);
             int checkMs = Math.max(20, sp.getInt(Prefs.CHECK_MS, Prefs.D_CHECK_MS));
+            boolean waitNewFrame = false;
             try {
                 int req = sampleReq;
                 if (req != 0) {
@@ -436,6 +466,8 @@ public class CaptureService extends Service {
                     State.isEnter = false;
                     visible = false;
                     appearanceTapped = false;
+                    seenAt = 0;
+                    tapsNow = 0;
                     // diam sampai Auto Enter dinyalakan / ada permintaan simpan contoh (dulu bangun tiap 150 ms)
                     State.idle(gen, 5000);
                     continue;
@@ -459,8 +491,21 @@ public class CaptureService extends Service {
                 int minMatch = sp.getInt(Prefs.MIN_MATCH, Prefs.D_MIN_MATCH);
                 boolean green = false;
 
+                waitNewFrame = true;
                 Image img = acquire();
                 if (img != null) {
+                    long t0 = State.now();
+                    frameAt = t0;
+                    // telat gambar = sekarang - waktu gambar dibuat sistem (kalau sistem mengisinya)
+                    long imgTs = img.getTimestamp();
+                    long lag = imgTs > 0 ? (System.nanoTime() - imgTs) / 1_000_000L : -1;
+                    lagMs = lag >= 0 && lag < 5000 ? (int) lag : -1;
+                    fpsCount++;
+                    if (t0 - fpsFrom >= 1000) {
+                        fps = (int) (fpsCount * 1000L / (t0 - fpsFrom));
+                        fpsCount = 0;
+                        fpsFrom = t0;
+                    }
                     // warna asli hanya disalin kalau gambar pratinjau dibuat dari gambar ini (Cek kotak terbuka)
                     boolean preview = State.previewWanted && State.now() - lastPreview > 1000;
                     try {
@@ -497,11 +542,17 @@ public class CaptureService extends Service {
                 }
 
                 if (!visible) {
-                    if (appearanceTapped) State.log(State.inside ? "Masuk bunker (tombol merah terlihat)" : "Tombol hilang");
+                    if (appearanceTapped) {
+                        State.log((State.inside ? "Masuk bunker (tombol merah terlihat)" : "Tombol hilang")
+                                + " +" + (frameAt - seenAt) + " ms setelah terlihat, ketuk " + tapsNow + "x");
+                    }
+                    seenAt = 0;
+                    tapsNow = 0;
                     appearanceTapped = false;
                     freshGreenSinceTap = 0;
                     if (!green) State.enterStatus = State.inside ? "di dalam bunker" : "menunggu tombol";
                 } else {
+                    if (seenAt == 0) seenAt = frameAt; // gambar pertama yang menunjukkan Enter Bunker
                     long now = State.now();
                     int retryMs = Math.max(50, sp.getInt(Prefs.RETRY_MS, Prefs.D_RETRY_MS));
                     // "Ulang tiap" = jeda wajib setelah SETIAP ketukan, juga kalau tombolnya sempat berkedip
@@ -515,9 +566,19 @@ public class CaptureService extends Service {
                         int tapMs = Math.max(1, sp.getInt(Prefs.TAP_MS, Prefs.D_TAP_MS));
                         TapService ts = TapService.instance;
                         boolean ok = ts != null && ts.tap(x, y, tapMs);
-                        if (ok) State.enterTaps++;
-                        if (!appearanceTapped) State.log("Enter Bunker terlihat (mirip " + State.matchEnter + "%), ketuk"
-                                + (ok ? "" : " (gagal)"));
+                        if (ok) {
+                            State.enterTaps++;
+                            tapsNow++;
+                        }
+                        if (!appearanceTapped) {
+                            // dikirim = jari Enter benar-benar dikirim ke Android (bisa menunggu potongan Hold / Jalan)
+                            String t = ok && ts.lastEnterSentAt > 0 ? " \u00B7 dikirim +" + (ts.lastEnterSentAt - seenAt)
+                                    + " ms, selesai +" + (ts.lastEnterDoneAt - seenAt) + " ms" : "";
+                            State.log("Enter Bunker terlihat (mirip " + State.matchEnter + "%), ketuk"
+                                    + (ok ? "" : " (gagal)") + t
+                                    + (lagMs >= 0 ? " \u00B7 gambar telat " + lagMs + " ms" : "")
+                                    + (fps > 0 ? " \u00B7 " + fps + " fps" : ""));
+                        }
                         appearanceTapped = true;
                         lastTapAt = State.now();
                         freshGreenSinceTap = 0;
@@ -534,8 +595,10 @@ public class CaptureService extends Service {
                 try { Thread.sleep(500); } catch (InterruptedException ie) { break; }
             }
             try {
+                // jarak minimal antar pemeriksaan, lalu langsung periksa begitu ada gambar baru (maks. 250 ms)
                 long wait = checkMs - (State.now() - start);
                 if (wait > 0) Thread.sleep(wait);
+                if (waitNewFrame) waitFrame(250);
             } catch (InterruptedException e) {
                 break;
             }

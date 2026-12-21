@@ -35,8 +35,9 @@ public final class Prefs {
 
     /** Periksa kotak setiap (ms). */
     public static final String CHECK_MS = "check_ms";
-    public static final int D_CHECK_MS = 80;
-    public static final int[] CHECK_STEPS = { 30, 50, 80, 100, 150, 200, 300 };
+    // jarak MINIMAL antar pemeriksaan; mesin memeriksa begitu ada gambar baru dari layar (dulu tiap 80 ms tetap)
+    public static final int D_CHECK_MS = 30;
+    public static final int[] CHECK_STEPS = { 20, 30, 50, 80, 100, 150, 200, 300 };
 
     /** Minimal bagian kotak yang hijau terang supaya dianggap tombol (persen). */
     public static final String GREEN_PCT = "green_pct";

@@ -122,7 +122,7 @@ public final class State {
 
     // ------------------------------------------------------------------ catatan
     private static final List<String> LOG = new ArrayList<>();
-    private static final SimpleDateFormat TF = new SimpleDateFormat("HH:mm:ss", Locale.US);
+    private static final SimpleDateFormat TF = new SimpleDateFormat("HH:mm:ss.SSS", Locale.US);
     public static volatile int logVersion = 0;
 
     public static void log(String msg) {

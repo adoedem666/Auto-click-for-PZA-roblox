@@ -242,7 +242,8 @@ public class MainActivity extends Activity {
         root.addView(list, fillLp(12));
 
         Section adv = section(list, "Lanjutan", "Kemiripan minimal, batas hijau, periksa kotak tiap", false);
-        stepper(adv.body, "Periksa kotak tiap", "Lebih kecil = lebih cepat bereaksi, sedikit lebih berat.",
+        stepper(adv.body, "Periksa kotak tiap", "Paling cepat tiap ... (kotak diperiksa begitu layar berganti gambar). "
+                + "Lebih kecil = lebih cepat bereaksi, sedikit lebih berat.",
                 Prefs.CHECK_MS, Prefs.D_CHECK_MS, Prefs.CHECK_STEPS, " ms");
         stepper(adv.body, "Kemiripan minimal", "Seberapa mirip dengan contoh Enter supaya diketuk.",
                 Prefs.MIN_MATCH, Prefs.D_MIN_MATCH, Prefs.MATCH_STEPS, " %");
@@ -296,7 +297,7 @@ public class MainActivity extends Activity {
         Section help = section(list, "Cara pakai", "Panel, bar kecil, Atur posisi, Jalan", true);
         String[] tips = {
                 "Panel: ketuk kartu Hold / Jalan / Enter / Tap untuk nyala / mati. Hijau = jalan, oranye = menunggu, "
-                        + "abu-abu = mati. \u2014 mengecilkan panel jadi bar kecil (\u2922 membuka lagi, \u283F untuk "
+                        + "abu-abu = mati. \u2014 mengecilkan panel jadi bar kecil (tombol bulat \u2304 membuka lagi, \u283F untuk "
                         + "menggeser). \u2715 menghentikan semua.",
                 "Atur posisi: taruh titik tahan H (ungu), titik tap A (biru), joystick J / J\u2192 (hijau tua) dan "
                         + "kotak kuning di tempat tombol Enter Bunker muncul. Tekan Simpan Enter saat tombolnya terlihat "
