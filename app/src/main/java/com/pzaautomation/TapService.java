@@ -129,6 +129,8 @@ public class TapService extends AccessibilityService {
         final long dur;
         /** Kapan gerakan berisi ketukan ini dikirim ke Android (State.now), untuk catatan waktu. */
         volatile long sentAt;
+        /** Enter Bunker: memotong gerakan lain yang sedang jalan, tidak menunggu gilirannya. */
+        boolean urgent;
         final CountDownLatch done = new CountDownLatch(1);
         volatile boolean ok;
 
@@ -189,7 +191,15 @@ public class TapService extends AccessibilityService {
         if (!alive || pts.length == 0) return false;
         long dur = Math.max(1, durationMs);
         TapReq r = new TapReq(pts, dur);
-        if (first) tapQ.addFirst(r); else tapQ.addLast(r);
+        if (first) {
+            r.urgent = true;
+            // urutan penting: antre dulu, baru bangunkan (lihat waitPiece)
+            tapQ.addFirst(r);
+            Live c = current;
+            if (c != null) c.wake.countDown();
+        } else {
+            tapQ.addLast(r);
+        }
         try {
             if (!r.done.await(dur + 3000, TimeUnit.MILLISECONDS)) return false;
         } catch (InterruptedException e) {
@@ -250,6 +260,8 @@ public class TapService extends AccessibilityService {
     /** Gerakan yang sudah dikirim. res: 1 = selesai, 0 = dibatalkan Android, -1 = gagal dikirim, -3 = masih jalan. */
     private static final class Live {
         final CountDownLatch done = new CountDownLatch(1);
+        /** Terbuka kalau gerakan selesai ATAU ada ketukan Enter yang harus didahulukan (lihat waitPiece). */
+        final CountDownLatch wake = new CountDownLatch(1);
         volatile int res = -3;
         /** Dibatalkan oleh gerakan kita sendiri yang lebih baru (bukan sentuhan Anda). */
         volatile boolean superseded = false;
@@ -257,6 +269,41 @@ public class TapService extends AccessibilityService {
         int rounds, perRound, nPts;
 
         boolean ended() { return done.getCount() == 0; }
+
+        void end(int r) {
+            res = r;
+            done.countDown();
+            wake.countDown();
+        }
+    }
+
+    /** Hasil waitPiece: dipotong oleh ketukan Enter Bunker. */
+    private static final int PREEMPTED = -4;
+    /** Ada ketukan Enter Bunker di antrean yang belum diambil mesin ketuk. */
+    private boolean urgentQueued() {
+        for (TapReq t : tapQ) if (t.urgent) return true;
+        return false;
+    }
+
+    /** Gerakan yang sedang ditunggu mesin ketuk dan boleh dipotong oleh Enter Bunker. */
+    private volatile Live current = null;
+
+    /**
+     * Seperti dispatchWait, tapi langsung kembali (PREEMPTED) begitu ada ketukan Enter Bunker. Gerakan lama tidak perlu
+     * dihentikan sendiri: gerakan baru yang BUKAN sambungan otomatis membatalkannya di Android.
+     */
+    private int waitPiece(GestureDescription g, long timeoutMs) throws InterruptedException {
+        Live h = dispatchAsync(g);
+        current = h; // dipasang sebelum memeriksa antrean: Enter yang datang di antaranya tidak terlewat
+        try {
+            if (!urgentQueued()) h.wake.await(timeoutMs, TimeUnit.MILLISECONDS);
+            if (h.ended()) return h.res;
+            if (urgentQueued()) return PREEMPTED;
+            // dibangunkan oleh Enter yang ternyata sudah ada di gerakan INI (atau habis waktu): tunggu sampai selesai
+            return h.done.await(timeoutMs, TimeUnit.MILLISECONDS) ? h.res : -2;
+        } finally {
+            current = null;
+        }
     }
 
     private Live dispatchAsync(GestureDescription g) {
@@ -265,11 +312,11 @@ public class TapService extends AccessibilityService {
             boolean sent = false;
             try {
                 sent = dispatchGesture(g, new GestureResultCallback() {
-                    @Override public void onCompleted(GestureDescription d) { h.res = 1; h.done.countDown(); }
-                    @Override public void onCancelled(GestureDescription d) { h.res = 0; h.done.countDown(); }
+                    @Override public void onCompleted(GestureDescription d) { h.end(1); }
+                    @Override public void onCancelled(GestureDescription d) { h.end(0); }
                 }, null);
             } catch (Exception ignored) { }
-            if (!sent) { h.res = -1; h.done.countDown(); }
+            if (!sent) h.end(-1);
         });
         return h;
     }
@@ -399,7 +446,8 @@ public class TapService extends AccessibilityService {
                         GestureDescription.Builder b = new GestureDescription.Builder();
                         addTapStrokes(b, tap, maxStrokes);
                         tap.sentAt = State.now();
-                        tap.finish(dispatchWait(b.build(), tap.dur + 1500) == 1);
+                        // Auto tap yang sedang jalan dipotong kalau Enter Bunker datang
+                        tap.finish(waitPiece(b.build(), tap.dur + 1500) == 1);
                         continue;
                     }
                     boolean restart = live == null || !samePts(want, livePts) || livePacking != State.tapOn;
@@ -498,8 +546,15 @@ public class TapService extends AccessibilityService {
                     tap.sentAt = State.now();
                 }
 
-                int r = dispatchWait(b.build(), seg + 1500);
-                if (r == 1) {
+                int r = waitPiece(b.build(), seg + 1500);
+                if (r == PREEMPTED) {
+                    // Enter Bunker didahulukan: putaran berikutnya langsung mengirim ketukannya bersama tahanan BARU
+                    // (bukan sambungan), yang membatalkan potongan ini. Bukan "terpotong": tanpa jeda, tidak dicatat.
+                    if (tap != null) tap.finish(false);
+                    cont = null;
+                    contPts = null;
+                    pieces = 0;
+                } else if (r == 1) {
                     if (holdN > 0) {
                         if (cont != null) firstContFails = 0; // lanjutan berhasil: cara ini jalan di perangkat ini
                         pieces = cont != null ? pieces + 1 : 1;

@@ -19,7 +19,7 @@ On the floating panel, with **− / +** (saved instantly):
 
 - **Lama tap** (tap length): default **120 ms**, so the tap registers even when FPS drops.
 - **Tap: tiap / lama tekan** (auto tap interval / press), **one after another / all at once**, and **keep holding inside the bunker**. These sit under **Pengaturan**, folded by default so the panel stays short while playing.
-- **Ulang tiap** (retry / cooldown): default **1000 ms**. After any Enter Bunker tap, the app waits at least this long before tapping again, even if the button flickers (Roblox darkens a pressed button, and on fast phones that looked like the button disappearing and coming back, so the next tap hit Exit Bunker). A retry on the same appearance also needs 2 fresh frames that still show Enter Bunker.
+- **Ulang tiap** (retry / cooldown): default **1000 ms**. After any Enter Bunker tap, the app waits at least this long before tapping again, even if the button flickers (Roblox darkens a pressed button, and on fast phones that looked like the button disappearing and coming back, so the next tap hit Exit Bunker). A retry on the same appearance also needs 2 fresh frames that still show Enter Bunker. A tap that was cut off (usually by your own moving finger) is retried after 100 ms instead. Enter Bunker taps go first: they interrupt Hold, Jalan and Auto tap, which continue right after.
 
 The app shows the same settings with the same names. Under **Lanjutan** (advanced): minimum match with the Enter sample (default 75%), check interval (default 30 ms: the box is checked as soon as the screen shows a new frame, at most this often), green threshold (default 10% of the box), flipped image, and deleting the saved samples.
 

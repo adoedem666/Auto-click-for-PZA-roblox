@@ -42,6 +42,8 @@ public class CaptureService extends Service {
     public static final String ACTION_STOP = "com.pzaautomation.STOP";
     private static final String CHANNEL = "capture";
     private static final int MAX_SIDE = 640;       // rekaman kecil: warna tidak butuh detail, jauh lebih ringan
+    /** Ketukan Enter yang TERPOTONG (biasanya jari Anda sedang bergerak) diulang setelah ini, bukan menunggu "Ulang tiap". */
+    private static final int CUT_RETRY_MS = 100;
     private static final int FRESH_FRAMES = 2;     // ketuk ulang hanya setelah 2 gambar BARU setelah ketukan masih hijau
 
     public static volatile CaptureService instance;
@@ -441,7 +443,8 @@ public class CaptureService extends Service {
         long lastTapAt = 0, lastPreview = 0;
         // catatan waktu (ms): kapan Enter Bunker pertama terlihat, berapa kali diketuk, gambar per detik
         long seenAt = 0, frameAt = 0, fpsFrom = State.now();
-        int tapsNow = 0, fpsCount = 0, fps = 0, lagMs = -1;
+        int tapsNow = 0, cutsNow = 0, fpsCount = 0, fps = 0, lagMs = -1;
+        boolean lastTapCut = false;   // ketukan terakhir terpotong / gagal: boleh diulang cepat
         while (alive) {
             long start = State.now();
             int gen = State.wakeGen(); // dibaca sebelum memeriksa permintaan / Auto Enter (lihat State.idle)
@@ -468,6 +471,7 @@ public class CaptureService extends Service {
                     appearanceTapped = false;
                     seenAt = 0;
                     tapsNow = 0;
+                    cutsNow = 0;
                     // diam sampai Auto Enter dinyalakan / ada permintaan simpan contoh (dulu bangun tiap 150 ms)
                     State.idle(gen, 5000);
                     continue;
@@ -544,10 +548,12 @@ public class CaptureService extends Service {
                 if (!visible) {
                     if (appearanceTapped) {
                         State.log((State.inside ? "Masuk bunker (tombol merah terlihat)" : "Tombol hilang")
-                                + " +" + (frameAt - seenAt) + " ms setelah terlihat, ketuk " + tapsNow + "x");
+                                + " +" + (frameAt - seenAt) + " ms setelah terlihat, ketuk " + tapsNow + "x"
+                                + (cutsNow > 0 ? ", terpotong " + cutsNow + "x" : ""));
                     }
                     seenAt = 0;
                     tapsNow = 0;
+                    cutsNow = 0;
                     appearanceTapped = false;
                     freshGreenSinceTap = 0;
                     if (!green) State.enterStatus = State.inside ? "di dalam bunker" : "menunggu tombol";
@@ -559,7 +565,8 @@ public class CaptureService extends Service {
                     // (Roblox menggelapkan tombol saat ditekan, lalu hijau lagi sebelum server menggantinya
                     // jadi Exit Bunker: tanpa jeda ini ketukan berikutnya mengenai Exit Bunker).
                     // Ketukan ulang pada kemunculan yang sama juga butuh 2 gambar BARU yang masih Enter Bunker.
-                    boolean cooled = now - lastTapAt >= retryMs;
+                    // Jeda penuh hanya setelah ketukan yang BERHASIL; yang terpotong diulang cepat.
+                    boolean cooled = now - lastTapAt >= (lastTapCut ? Math.min(retryMs, CUT_RETRY_MS) : retryMs);
                     boolean tapNow = cooled && (!appearanceTapped || freshGreenSinceTap >= FRESH_FRAMES);
                     if (tapNow) {
                         int x = Math.round(tapCx * realW / capW), y = Math.round(tapCy * realH / capH);
@@ -569,7 +576,10 @@ public class CaptureService extends Service {
                         if (ok) {
                             State.enterTaps++;
                             tapsNow++;
+                        } else {
+                            cutsNow++;
                         }
+                        lastTapCut = !ok;
                         if (!appearanceTapped) {
                             // dikirim = jari Enter benar-benar dikirim ke Android (bisa menunggu potongan Hold / Jalan)
                             String t = ok && ts.lastEnterSentAt > 0 ? " \u00B7 dikirim +" + (ts.lastEnterSentAt - seenAt)
@@ -578,6 +588,8 @@ public class CaptureService extends Service {
                                     + (ok ? "" : " (gagal)") + t
                                     + (lagMs >= 0 ? " \u00B7 gambar telat " + lagMs + " ms" : "")
                                     + (fps > 0 ? " \u00B7 " + fps + " fps" : ""));
+                        } else {
+                            State.log("Enter diketuk lagi +" + (State.now() - seenAt) + " ms" + (ok ? "" : " (gagal)"));
                         }
                         appearanceTapped = true;
                         lastTapAt = State.now();
