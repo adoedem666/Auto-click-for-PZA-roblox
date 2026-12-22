@@ -1,43 +1,54 @@
-# PZAautomation (Android / LDPlayer 9)
+# PZAautomation (Android phone, also works in LDPlayer 9)
 
-Four things, nothing else. They run on their own; you don't touch LDPlayer while they run, and your PC keyboard and mouse aren't used. No root.
+Plays the bunker loop for you by touching the screen: hold the bunker skill, stay at the edge of the map, get into every bunker the moment it can be entered. No root.
 
 | Feature | What it does |
 |---|---|
-| **Auto hold** | Keeps a finger pressed on points **H1..H5**, like a real finger held down. Use 0 to 5 points (0 = not used). Option: keep holding inside the bunker, or let go when the red Exit Bunker button is visible. |
-| **Auto Enter Bunker** | Watches a yellow box where the Enter Bunker button appears. When a **bright green** button is there, the pattern of the text inside it is compared with the samples you saved, so the green **Revive** button on the death screen is not tapped. If it's Enter Bunker, it taps the left part of the button (so the touch mark doesn't cover the text). While it stays visible, it taps again. Zombies (dull green) don't count. |
-| **Auto tap** | Taps points **A1..A5** over and over (0 to 5 points). One after another (A1, A2, ...) or all at once. Default: every **200 ms**, **80 ms** press. Never pauses; an Enter Bunker tap always goes first. |
-| **Jalan** (joystick) | Presses the movement joystick at **J**, slides the thumb to **J→** and keeps it there, so the character walks one direction non-stop. Distance from J to J→ sets the speed. For Roblox's dynamic joystick, put J where your thumb normally lands on the left side. |
+| **Enter** | Watches the yellow box and taps the green **Enter Bunker** button the moment it appears. Before Tap, and without making Hold or Walk let go. |
+| **Hold** | Keeps a finger pressed on your hold points (**H1..H5**), for example on the bunker skill, so the next bunker drops by itself. |
+| **Walk** | Pushes the joystick from **J** to **J→** and keeps it there, for example to stay against the edge of the map when zombies push you. Farther apart is faster. |
+| **Tap** | Taps your tap points (**T1..T5**) again and again, one by one or all together. |
 
-Tapping and holding share one gesture engine, so the hold doesn't let go when something is tapped.
+All four can run at the same time.
 
-**Hold modes (automatic):** the hold first tries a chained press (the finger stays down while taps happen). Some devices (seen on a Xiaomi phone and in LDPlayer) cancel a chained press right away. If that happens 3 times in a row, the app switches to **long-press mode** and remembers it, so later sessions start in long-press mode right away (app › Lanjutan › **Mode tekan lama**; turn it off to detect again, e.g. on a new device). Long-press mode is one plain press of up to 30 s (10 s for the joystick), pressed again when it ends. In this mode auto taps are packed into the same long press (timed in advance), so held points and the joystick are only re-grabbed every few seconds with auto tap on (Android allows at most 20 touches per gesture; the joystick gets back to J→ within 30 ms after each re-grab); an Enter Bunker tap still cuts in right away. The Hold card shows "(tekan lama)" when this mode is on, and the log records the switch.
+## First time
 
-## Settings (easy to change)
+1. Install the APK. It installs over an older PZAautomation and keeps your settings.
+2. Open the app and turn on **PZAautomation (auto touch)** in Accessibility. If the switch is grey (Android 13 and newer), use **Open App info**, then the ⋮ menu > *Allow restricted settings*. If the app says it is on but not running, turn it off and on again.
+3. Tap **Show the panel over the game** and open Roblox.
+4. On the panel tap **Set positions**. Drag **H** to the bunker skill, **J** to the joystick and **J→** to where the thumb should go. Put the **yellow box** around the whole Enter Bunker button, only a little bigger.
+5. While **Enter Bunker** is showing in the box, tap **Save Enter** (needed). When you die and **Revive** is showing, tap **Save Revive** (recommended). Then tap **Done**.
+6. Turn on Hold, Walk and Enter. Android asks for screen capture the first time you turn Enter on.
 
-On the floating panel, with **− / +** (saved instantly):
+Keep the panel off the yellow box while playing, otherwise the app can't see the button.
 
-- **Lama tap** (tap length): default **120 ms**, so the tap registers even when FPS drops.
-- **Tap: tiap / lama tekan** (auto tap interval / press), **one after another / all at once**, and **keep holding inside the bunker**. These sit under **Pengaturan**, folded by default so the panel stays short while playing.
-- **Ulang tiap** (retry / cooldown): default **1000 ms**. After any Enter Bunker tap, the app waits at least this long before tapping again, even if the button flickers (Roblox darkens a pressed button, and on fast phones that looked like the button disappearing and coming back, so the next tap hit Exit Bunker). A retry on the same appearance also needs 2 fresh frames that still show Enter Bunker. A tap that was cut off (usually by your own moving finger) is retried after 100 ms instead. Enter Bunker taps go first: they interrupt Hold, Jalan and Auto tap, which continue right after.
+## Panel
 
-The app shows the same settings with the same names. Under **Lanjutan** (advanced): minimum match with the Enter sample (default 75%), check interval (default 30 ms: the box is checked as soon as the screen shows a new frame, at most this often), green threshold (default 10% of the box), flipped image, and deleting the saved samples.
+Green = running, orange = on but it can't work right now (the card says why), grey = off. **⠿** drags the panel, **—** shrinks it to a small bar, the round **⌄** button opens it again, **✕** stops everything.
 
-## Setup
+## Settings
 
-1. Install the APK. The package name is new (`com.pzaautomation`), so the old **Bunker Helper** app is a separate app: uninstall it.
-2. Open PZAautomation and turn on the accessibility service **"PZAautomation (ketuk otomatis)"** (button **Buka pengaturan Aksesibilitas**). If the switch is grey (Android 13+, app installed from an APK), use **Buka Info aplikasi (setelan terbatas)**: menu ⋮ > *Allow restricted settings*, then go back to Accessibility. If the app says the service is on but not running (can happen after installing an update), turn it off and on again.
-3. Tap **Tampilkan panel di atas game** and open Roblox.
-4. On the panel, tap **Atur posisi**: use − / + titik for the number of hold points, drag **H1..H5** (purple, held), **A1..A5** (blue, auto tap) and the joystick **J / J→** (teal) into place, and move or resize the **yellow box** over where the Enter Bunker button appears (a bit bigger than the button is fine). Tap **Selesai**.
-5. Still in **Atur posisi**, save the button samples: when **Enter Bunker** is showing inside the yellow box, tap **Simpan Enter** (required). When you die and **Revive** shows, tap **Simpan Revive** (recommended). The box, markers and toolbar hide for a moment so they aren't in the sample. This is a one-time step; the samples stay saved (a ✓ shows on the button). Matching is not text reading, it's just a tiny pattern compare, so it adds no noticeable load.
-6. Tap the **Hold**, **Jalan**, **Enter** and **Tap** cards to turn them on. The first time Enter Bunker is turned on, Android asks for screen capture once per session: allow it.
+| Setting | What it does | Default |
+|---|---|---|
+| Enter: tap length | How long it presses the button | 120 ms |
+| Enter: retry after | If the **same** button is still there after a tap, tap again after this. A new bunker is always tapped at once. Too short can hit Exit. | 1000 ms |
+| Tap: every | Time from the start of one tap to the start of the next | 200 ms |
+| Tap: press length | How long each tap presses. Over 100 ms can make Enter wait. | 80 ms |
+| Tap points | One by one, or all together (right after each other while Hold or Walk is on) | one by one |
+| Keep holding inside the bunker | On: the skill stays pressed, so the next bunker is ready sooner | on |
+| Look at the box every | Shortest time between two looks at the yellow box | 30 ms |
+| Sample match | How much a button must look like your Enter sample | 75 % |
+| Green needed | How much of the yellow box must be bright green | 10 % |
+| Long press mode (backup) | Only for phones that keep letting go of Hold / Walk without being touched | off |
 
-Card colours: green = running, orange = waiting, grey = off, plus an ON / OFF badge. Drag **⠿** to move the panel. **—** shrinks it to a small bar: tap **Hold / Jalan / Enter / Tap** on it to turn each on or off, the round **⌄** button opens the panel, drag **⠿** to move it. **✕** stops everything. The panel never runs past the top or bottom of the screen: when it's taller than the screen (landscape), the part under the title scrolls.
+## How it works
 
-The app's **Cek kotak** row shows what the box sees (green % / red %, how much it looks like Enter / Revive) for checking the box position.
+**Enter** doesn't read text. It looks for a bright green button in a small screen capture and compares the pattern of the text inside with the samples you saved. Red in the box means the Exit button, so you are inside. After that, the next Enter button is a new bunker and is tapped without waiting. Nothing is saved as a picture or sent anywhere.
+
+**Hold and Walk** are one endless press, sent to Android in short joined pieces. Up to 1.13 Android cut that press again and again. The cause was in the app, not in the phones: taps started at the very first moment of a piece, and pieces in which no finger moved count as cancelled. `TouchEngine` explains the rules it follows now. The old workaround, Long press mode, is still there as a backup, but it never turns on by itself anymore. In that mode Hold and Walk let go very briefly at every Enter tap.
+
+**Touching the screen yourself** makes Android drop the app's fingers. Hold and Walk press again after half a second. While you touch the app's own panel, it makes no new Hold, Walk or Tap touches, so its buttons work.
 
 ## Build
 
-GitHub Actions builds the APK on every push (artifact **PZAautomation-apk**). Since 1.9 it's an optimized release build (R8, not debuggable), signed with the same key as before, so it installs over older versions and keeps settings. Locally: `gradle assembleRelease` (Java 17, Android SDK 35).
-
-Markers whose saved spot is off-screen (for example when Atur posisi is opened in portrait) are shown at the nearest edge; their saved spot only changes if you drag them.
+GitHub Actions builds the APK on every push (artifact **PZAautomation-apk**): an optimized release build, always signed with the same key. Locally: `gradle assembleRelease` (Java 17, Android SDK 35).

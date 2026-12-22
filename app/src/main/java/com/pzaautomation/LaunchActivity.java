@@ -7,14 +7,14 @@ import android.os.Bundle;
 import android.widget.Toast;
 
 /**
- * Layar transparan di atas game (dari tombol cepat / notifikasi / panel).
- * - Biasa: hanya menampilkan panel.
- * - EXTRA_START_ENTER: minta izin rekam layar (kalau belum), lalu nyalakan Auto Enter Bunker.
+ * A see-through screen on top of the game (from the quick settings tile, the notification or the panel).
+ * - Normally: only shows the panel.
+ * - EXTRA_START_ENTER: asks for screen capture (if needed), then turns Enter on.
  */
 public class LaunchActivity extends Activity {
 
     public static final String EXTRA_START_ENTER = "start_enter";
-    /** Hanya mulai rekam layar (untuk menyimpan contoh tombol), tanpa menyalakan Auto Enter Bunker. */
+    /** Only start screen capture (to save a button sample), without turning Enter on. */
     public static final String EXTRA_CAPTURE = "capture";
     private static final int REQ = 2001;
 
@@ -24,7 +24,7 @@ public class LaunchActivity extends Activity {
         CrashLog.install(this);
         TapService ts = TapService.instance;
         if (ts == null) {
-            Toast.makeText(this, "Aksesibilitas \"" + getString(R.string.a11y_label) + "\" belum aktif. Nyalakan dulu.",
+            Toast.makeText(this, "Turn on \"" + getString(R.string.a11y_label) + "\" in Accessibility first.",
                     Toast.LENGTH_LONG).show();
             startActivity(new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             finish();
@@ -44,7 +44,7 @@ public class LaunchActivity extends Activity {
             MediaProjectionManager mpm = getSystemService(MediaProjectionManager.class);
             startActivityForResult(mpm.createScreenCaptureIntent(), REQ);
         } catch (Exception e) {
-            Toast.makeText(this, "Tidak bisa meminta izin rekam layar: " + e.getMessage(), Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "Could not ask for screen capture: " + e.getMessage(), Toast.LENGTH_LONG).show();
             finish();
         }
     }
@@ -65,7 +65,7 @@ public class LaunchActivity extends Activity {
                 if (startEnter()) State.setEnter(true);
             } else {
                 CaptureService.sampleReq = 0;
-                Toast.makeText(this, "Izin rekam layar ditolak. Auto Enter Bunker butuh izin ini untuk melihat tombolnya.",
+                Toast.makeText(this, "Screen capture was not allowed. Enter needs it to see the button.",
                         Toast.LENGTH_LONG).show();
             }
         }

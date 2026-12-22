@@ -10,12 +10,11 @@ android {
         applicationId "com.pzaautomation"
         minSdk 26
         targetSdk 34
-        versionCode 14
-        versionName "1.13"
+        versionCode 15
+        versionName "1.14"
     }
 
-    // Kunci tetap: setiap APK baru ditandatangani dengan kunci yang SAMA,
-    // jadi bisa dipasang menimpa versi lama tanpa hapus aplikasi (pengaturan tidak hilang).
+    // Every APK is signed with the SAME key, so it installs over an older version and keeps the settings.
     signingConfigs {
         debug {
             storeFile file('debug.keystore')
@@ -29,8 +28,7 @@ android {
         debug {
             signingConfig signingConfigs.debug
         }
-        // APK yang dibagikan = release: kode dioptimalkan penuh oleh Android (build debug sengaja dibuat lebih lambat
-        // supaya bisa di-debug) dan dirampingkan oleh R8. Kuncinya sama, jadi tetap bisa dipasang menimpa versi lama.
+        // The APK people install: fully optimized by Android and R8 (debug builds are slower on purpose).
         release {
             signingConfig signingConfigs.debug
             minifyEnabled true
@@ -39,7 +37,7 @@ android {
     }
 
     lint {
-        // build debug juga tidak menjalankan lint; jangan sampai pemeriksaan gaya menggagalkan APK
+        // a style check should not stop the APK from being built
         checkReleaseBuilds false
     }
 

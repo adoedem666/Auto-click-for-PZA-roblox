@@ -6,7 +6,7 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.view.View;
 
-/** Tombol bulat dengan panah ke bawah (buka panel). Digambar sendiri, jadi tajam di semua ukuran layar. */
+/** Round button with a down arrow (opens the panel). Drawn in code, so it is sharp on every screen. */
 public class RoundChevron extends View {
     private final Paint bg = new Paint(Paint.ANTI_ALIAS_FLAG), fg = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path = new Path();
@@ -34,7 +34,7 @@ public class RoundChevron extends View {
     protected void onDraw(Canvas c) {
         float w = getWidth(), h = getHeight();
         c.drawCircle(w / 2f, h / 2f, Math.min(w, h) / 2f, bg);
-        // panah ke bawah, sedikit di atas tengah supaya terlihat seimbang di dalam lingkaran
+        // the arrow sits a little above the middle, which looks centred inside a circle
         path.reset();
         path.moveTo(w * 0.34f, h * 0.43f);
         path.lineTo(w * 0.5f, h * 0.59f);

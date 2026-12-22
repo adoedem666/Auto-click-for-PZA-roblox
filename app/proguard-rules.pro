@@ -1,3 +1,3 @@
-# R8 tetap mengoptimalkan dan membuang kode yang tidak dipakai, tapi nama kelas / method TIDAK diacak:
-# catatan error (CrashLog) tetap terbaca, dan nama layanan aksesibilitas tetap sama.
+# R8 still optimizes and removes unused code, but class and method names stay readable:
+# error logs (CrashLog) can be understood, and the accessibility service keeps its name.
 -dontobfuscate

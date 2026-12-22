@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">PZAautomation</string>
-    <string name="a11y_label">PZAautomation (ketuk otomatis)</string>
-    <string name="a11y_desc">Dipakai untuk mengetuk dan menahan layar secara otomatis (Auto hold dan tombol Enter Bunker) dan menampilkan panel melayang. Aplikasi ini tidak membaca isi aplikasi lain lewat Aksesibilitas.</string>
+    <string name="a11y_label">PZAautomation (auto touch)</string>
+    <string name="a11y_desc">Lets PZAautomation touch the screen for you (Hold, Walk, Enter and Tap) and show its panel on top of the game. It does not read what other apps show.</string>
 </resources>

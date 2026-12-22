@@ -1,11 +1,14 @@
 package com.pzaautomation;
 
 import android.content.Context;
+import android.os.SystemClock;
 
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
-/** Mencatat error / crash supaya bisa disalin dari aplikasi dan dikirim untuk diperbaiki. */
+/** Remembers errors and crashes, so they can be copied from the app and sent along. */
 public final class CrashLog {
     private CrashLog() { }
 
@@ -31,7 +34,15 @@ public final class CrashLog {
         });
     }
 
+    private static final long NOTE_EVERY_MS = 10_000;
+    private static final Map<String, Long> LAST_NOTE = new ConcurrentHashMap<>();
+
+    /** Remember an error. The same place at most once every 10 seconds: every note writes the settings file. */
     public static void note(Context c, String where, Throwable e) {
+        long now = SystemClock.uptimeMillis();
+        Long last = LAST_NOTE.get(where);
+        if (last != null && now - last < NOTE_EVERY_MS) return;
+        LAST_NOTE.put(where, now);
         try {
             Prefs.get(c).edit().putString(LAST_ERROR, where + ": " + trace(e)).apply();
         } catch (Throwable ignored) { }

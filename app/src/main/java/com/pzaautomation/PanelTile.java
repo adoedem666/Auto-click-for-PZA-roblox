@@ -6,7 +6,7 @@ import android.os.Build;
 import android.service.quicksettings.Tile;
 import android.service.quicksettings.TileService;
 
-/** Tombol cepat di panel notifikasi: ketuk "PZAautomation" = panel muncul di atas game. */
+/** Quick settings tile: tap "PZAautomation" to show the panel on top of the game. */
 public class PanelTile extends TileService {
 
     @Override

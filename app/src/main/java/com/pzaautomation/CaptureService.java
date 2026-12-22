@@ -21,19 +21,25 @@ import android.media.projection.MediaProjection;
 import android.media.projection.MediaProjectionManager;
 import android.os.Build;
 import android.os.Handler;
+import android.os.HandlerThread;
 import android.os.IBinder;
 import android.os.Looper;
 import android.view.Display;
 import android.widget.Toast;
 
 import java.nio.ByteBuffer;
+import java.util.Arrays;
 
 /**
- * Melihat kotak tempat tombol Enter Bunker muncul, lewat rekaman layar beresolusi kecil.
- * Tidak membaca tulisan: tombol dikenali dari warna HIJAU TERANG (zombie hijau kusam tidak terhitung),
- * lalu pola tulisan di dalamnya dibandingkan dengan contoh Enter Bunker / Revive yang disimpan pengguna.
- * Enter Bunker terlihat -> ketuk bagian kiri tombol. Masih terlihat -> ketuk lagi setiap "Ulang tiap".
- * Merah terlihat (Exit Bunker) -> di dalam bunker.
+ * Watches the yellow box through a small screen capture and has Enter Bunker tapped.
+ *
+ * It doesn't read text. A button is recognised by its BRIGHT GREEN colour (dull green zombies don't count), then the
+ * pattern of the text inside is compared with the samples the user saved, so Revive isn't mistaken for Enter.
+ * Red in the box = the Exit Bunker button = inside.
+ *
+ * Enter shows up      -> tap at once.
+ * Still the same one  -> tap again after "Retry after".
+ * Red, then Enter     -> the old bunker broke and this is a new one: tap at once, no waiting.
  */
 public class CaptureService extends Service {
 
@@ -41,12 +47,14 @@ public class CaptureService extends Service {
     public static final String EXTRA_DATA = "data";
     public static final String ACTION_STOP = "com.pzaautomation.STOP";
     private static final String CHANNEL = "capture";
-    private static final int MAX_SIDE = 640;       // rekaman kecil: warna tidak butuh detail, jauh lebih ringan
-    /** Ketukan Enter yang TERPOTONG (biasanya jari Anda sedang bergerak) diulang setelah ini, bukan menunggu "Ulang tiap". */
+    /** Longest side of the capture. Colours need no detail, and small is light. */
+    private static final int MAX_SIDE = 640;
+    /** An Enter tap that was CUT OFF (usually by your own moving finger) is repeated after this, not after "Retry after". */
     private static final int CUT_RETRY_MS = 100;
-    private static final int FRESH_FRAMES = 2;     // ketuk ulang hanya setelah 2 gambar BARU setelah ketukan masih hijau
-
-    public static volatile CaptureService instance;
+    /** Tap the same button again only after this many NEW pictures that still show it. */
+    private static final int FRESH_FRAMES = 2;
+    /** This many pictures in a row with the red Exit button prove that the last tap got you inside. */
+    private static final int EXIT_FRAMES = 2;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private MediaProjection projection;
@@ -56,15 +64,14 @@ public class CaptureService extends Service {
     private volatile boolean alive = false;
     private int realW, realH, capW, capH, dpi;
     private boolean paused = false;
-    /** Ukuran layar mungkin berubah (diputar): diperiksa hanya kalau ini nyala, atau paling lama tiap 2 detik. */
+    /** The screen may have been rotated: checked when this is set, and every 2 seconds anyway. */
     private volatile boolean sizeDirty = false;
     private long sizeCheckedAt = 0;
-    private final Prefs.RefCache refEnterCache = new Prefs.RefCache(), refReviveCache = new Prefs.RefCache();
 
-    // gambar baru dari layar -> mesin langsung bangun (dulu: periksa tiap 80 ms walau belum ada gambar baru)
+    // a new picture from the screen wakes the engine right away
     private final Object frameLock = new Object();
     private boolean frameReady = false;
-    private android.os.HandlerThread frameThread;
+    private HandlerThread frameThread;
     private Handler frameHandler;
     private final ImageReader.OnImageAvailableListener frameListener = r -> {
         synchronized (frameLock) {
@@ -73,7 +80,7 @@ public class CaptureService extends Service {
         }
     };
 
-    /** Tunggu sampai ada gambar baru dari layar (paling lama ms). */
+    /** Wait for a new picture, at most ms. */
     private void waitFrame(long ms) throws InterruptedException {
         synchronized (frameLock) {
             if (!frameReady) frameLock.wait(ms);
@@ -114,7 +121,7 @@ public class CaptureService extends Service {
             projection = null;
         }
         if (projection == null) {
-            State.log("Gagal memulai rekam layar");
+            State.log("Screen capture could not start");
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -124,14 +131,13 @@ public class CaptureService extends Service {
         try {
             setupCapture();
         } catch (Exception e) {
-            State.log("Gagal merekam layar: " + e.getMessage());
+            State.log("Screen capture failed: " + e.getMessage());
             stopSelf();
             return START_NOT_STICKY;
         }
-        instance = this;
         alive = true;
         State.capturing = true;
-        State.log("Rekam layar aktif");
+        State.log("Screen capture on");
         engine = new Thread(this::engineLoop, "enter-bunker");
         engine.start();
         return START_NOT_STICKY;
@@ -139,7 +145,7 @@ public class CaptureService extends Service {
 
     private void startAsForeground() {
         NotificationManager nm = getSystemService(NotificationManager.class);
-        nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Rekam layar", NotificationManager.IMPORTANCE_LOW));
+        nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Screen capture", NotificationManager.IMPORTANCE_LOW));
         PendingIntent piPanel = PendingIntent.getActivity(this, 1,
                 new Intent(this, LaunchActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
@@ -148,13 +154,13 @@ public class CaptureService extends Service {
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         Icon ic = Icon.createWithResource(this, android.R.drawable.ic_menu_view);
         Notification n = new Notification.Builder(this, CHANNEL)
-                .setContentTitle("PZAautomation aktif")
-                .setContentText("Ketuk untuk menampilkan panel")
+                .setContentTitle("PZAautomation is watching for Enter Bunker")
+                .setContentText("Tap to show the panel")
                 .setSmallIcon(android.R.drawable.ic_menu_view)
                 .setOngoing(true)
                 .setContentIntent(piPanel)
-                .addAction(new Notification.Action.Builder(ic, "Tampilkan panel", piPanel).build())
-                .addAction(new Notification.Action.Builder(ic, "Stop semua", piStop).build())
+                .addAction(new Notification.Action.Builder(ic, "Show panel", piPanel).build())
+                .addAction(new Notification.Action.Builder(ic, "Stop everything", piStop).build())
                 .build();
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
@@ -172,11 +178,9 @@ public class CaptureService extends Service {
         State.inside = false;
         State.setEnter(false);
         if (was) {
-            State.log("Rekam layar berhenti");
-            if (enter) Toast.makeText(getApplicationContext(),
-                    "Rekam layar berhenti. Auto Enter Bunker dimatikan.", Toast.LENGTH_LONG).show();
+            State.log("Screen capture off");
+            if (enter) toast("Screen capture stopped, so Enter was turned off.");
         }
-        instance = null;
         if (engine != null) engine.interrupt();
         try { ((DisplayManager) getSystemService(DISPLAY_SERVICE)).unregisterDisplayListener(displayListener); }
         catch (Exception ignored) { }
@@ -191,7 +195,11 @@ public class CaptureService extends Service {
         super.onDestroy();
     }
 
-    // ------------------------------------------------------------------ rekam layar
+    private void toast(String msg) {
+        main.post(() -> Toast.makeText(getApplicationContext(), msg, Toast.LENGTH_LONG).show());
+    }
+
+    // ------------------------------------------------------------------ screen capture
 
     private Point realSize() {
         DisplayManager dm = (DisplayManager) getSystemService(DISPLAY_SERVICE);
@@ -212,7 +220,7 @@ public class CaptureService extends Service {
 
     private void setupCapture() {
         computeSizes();
-        frameThread = new android.os.HandlerThread("frames");
+        frameThread = new HandlerThread("frames");
         frameThread.start();
         frameHandler = new Handler(frameThread.getLooper());
         reader = ImageReader.newInstance(capW, capH, PixelFormat.RGBA_8888, 2);
@@ -223,7 +231,7 @@ public class CaptureService extends Service {
         ((DisplayManager) getSystemService(DISPLAY_SERVICE)).registerDisplayListener(displayListener, main);
     }
 
-    /** Layar diputar / ukurannya berubah: sesuaikan rekaman. */
+    /** The screen was rotated or resized: capture in the new size. */
     private synchronized void checkSize() {
         long now = State.now();
         if (!sizeDirty && now - sizeCheckedAt < 2000) return;
@@ -240,7 +248,7 @@ public class CaptureService extends Service {
         try { old.close(); } catch (Exception ignored) { }
     }
 
-    /** Jeda aliran gambar saat Auto Enter Bunker mati (hemat). */
+    /** No pictures while Enter is off, to save battery. */
     private synchronized void setPaused(boolean p) {
         if (p == paused || vd == null || reader == null) return;
         paused = p;
@@ -264,39 +272,74 @@ public class CaptureService extends Service {
         }
     }
 
-    // ------------------------------------------------------------------ warna di kotak
+    // ------------------------------------------------------------------ settings, kept in memory
 
-    /** Kotak dalam koordinat gambar rekaman, atau null kalau belum diatur / ukuran layar berbeda. */
-    private Rect boxInCapture(SharedPreferences sp) {
-        int w = sp.getInt(Prefs.BOX_W, 0), h = sp.getInt(Prefs.BOX_H, 0);
-        if (w < 10 || h < 10) return null;
-        if (sp.getInt(Prefs.BOX_SW, -1) != realW || sp.getInt(Prefs.BOX_SH, -1) != realH) return null;
+    /** Settings as the engine needs them for every picture. Read again only after something changed. */
+    private static final class Cfg {
+        int version;
+        int checkMs, minPct, minMatch, retryMs, tapMs;
+        boolean flip;
+        byte[] refEnter, refRevive;
+        int boxX, boxY, boxW, boxH, boxSW, boxSH;
+    }
+
+    private Cfg cfg;
+
+    private Cfg cfg() {
+        int v = Prefs.version();
+        Cfg c = cfg;
+        if (c != null && c.version == v) return c;
+        SharedPreferences sp = Prefs.get(this);
+        c = new Cfg();
+        c.version = v;
+        c.checkMs = Math.max(16, sp.getInt(Prefs.CHECK_MS, Prefs.D_CHECK_MS));
+        c.minPct = Math.max(1, sp.getInt(Prefs.GREEN_PCT, Prefs.D_GREEN_PCT));
+        c.minMatch = sp.getInt(Prefs.MIN_MATCH, Prefs.D_MIN_MATCH);
+        c.retryMs = Math.max(50, sp.getInt(Prefs.RETRY_MS, Prefs.D_RETRY_MS));
+        c.tapMs = Math.max(1, sp.getInt(Prefs.TAP_MS, Prefs.D_TAP_MS));
+        c.flip = sp.getBoolean(Prefs.FLIP, false);
+        c.refEnter = Prefs.decode(sp.getString(Prefs.REF_ENTER, null));
+        c.refRevive = Prefs.decode(sp.getString(Prefs.REF_REVIVE, null));
+        c.boxX = sp.getInt(Prefs.BOX_X, 0);
+        c.boxY = sp.getInt(Prefs.BOX_Y, 0);
+        c.boxW = sp.getInt(Prefs.BOX_W, 0);
+        c.boxH = sp.getInt(Prefs.BOX_H, 0);
+        c.boxSW = sp.getInt(Prefs.BOX_SW, -1);
+        c.boxSH = sp.getInt(Prefs.BOX_SH, -1);
+        cfg = c;
+        return c;
+    }
+
+    // ------------------------------------------------------------------ what the yellow box shows
+
+    private final Rect boxRect = new Rect(); // reused (engine thread only)
+
+    /** The yellow box inside the capture, or null when it isn't set for this screen size and direction. */
+    private Rect boxInCapture(Cfg c) {
+        if (c.boxW < 10 || c.boxH < 10 || c.boxSW != realW || c.boxSH != realH) return null;
         float sx = (float) capW / realW, sy = (float) capH / realH;
-        int x = sp.getInt(Prefs.BOX_X, 0), y = sp.getInt(Prefs.BOX_Y, 0);
-        Rect r = new Rect(Math.round(x * sx), Math.round(y * sy), Math.round((x + w) * sx), Math.round((y + h) * sy));
+        Rect r = boxRect;
+        r.set(Math.round(c.boxX * sx), Math.round(c.boxY * sy),
+                Math.round((c.boxX + c.boxW) * sx), Math.round((c.boxY + c.boxH) * sy));
         if (!r.intersect(0, 0, capW, capH) || r.width() < 4 || r.height() < 4) return null;
         return r;
     }
 
-    /** Warna asli kotak: hanya diisi kalau gambar pratinjau sedang dibuat (lihat keepPx di scanBox). */
+    // buffers, reused for every picture
+    /** Real colours of the box, only filled when a preview picture is made. */
     private int[] pxBuf = new int[0];
-    /** 1 = piksel hijau tombol, 0 = bukan. Cukup ini untuk pola tombol (dulu warna penuh tiap piksel tiap gambar). */
+    /** 1 = button green. */
     private byte[] greenMask = new byte[0];
     private byte[] rowBuf = new byte[0];
     private int[] colCnt = new int[0], rowCnt = new int[0];
     private final int[] cellTot = new int[Prefs.GRID_W * Prefs.GRID_H], cellNon = new int[Prefs.GRID_W * Prefs.GRID_H];
-    // hasil scan terakhir
+    // result of the last look
     private int greenPct, redPct;
-    private boolean featOk;                       // tombol hijau ditemukan dan polanya terbaca
+    private boolean featOk;                       // a green button was found and its pattern is in feat
     private final byte[] feat = new byte[Prefs.GRID_W * Prefs.GRID_H];
-    private float tapCx, tapCy;                   // titik ketuk (koordinat rekaman)
+    private float tapCx, tapCy;                   // where to tap (capture coordinates)
 
-    private static boolean isGreen(int r, int g, int b) {
-        // hijau terang tombol (zombie hijau kusam tidak masuk)
-        return g >= 140 && g - r >= 60 && g - b >= 60;
-    }
-
-    /** Baca hanya kotak dari gambar rekaman: persen hijau / merah, lalu bentuk tombol dan pola tulisannya. */
+    /** Read only the box from the picture: how much green / red, then the shape of the button and its pattern. */
     private void scanBox(Image img, Rect c, boolean flip, boolean keepPx) {
         int w = img.getWidth(), h = img.getHeight();
         Image.Plane pl = img.getPlanes()[0];
@@ -308,30 +351,32 @@ public class CaptureService extends Service {
         if (rowBuf.length < cw * ps) rowBuf = new byte[cw * ps];
         if (colCnt.length < cw) colCnt = new int[cw];
         if (rowCnt.length < ch) rowCnt = new int[ch];
-        java.util.Arrays.fill(colCnt, 0, cw, 0);
-        java.util.Arrays.fill(rowCnt, 0, ch, 0);
+        final byte[] row = rowBuf, mask = greenMask;
+        final int[] cols = colCnt;
+        Arrays.fill(cols, 0, cw, 0);
         int rx0 = flip ? w - c.right : c.left;
         int green = 0, red = 0;
         for (int y = 0; y < ch; y++) {
             int ry = flip ? h - 1 - (c.top + y) : c.top + y;
             buf.position(ry * rs + rx0 * ps);
-            buf.get(rowBuf, 0, cw * ps);
-            for (int k = 0; k < cw; k++) {
-                int o = k * ps;
-                int r = rowBuf[o] & 0xFF, g = rowBuf[o + 1] & 0xFF, b = rowBuf[o + 2] & 0xFF;
+            buf.get(row, 0, cw * ps);
+            int inRow = 0;
+            for (int k = 0, o = 0; k < cw; k++, o += ps) {
+                int r = row[o] & 0xFF, g = row[o + 1] & 0xFF, b = row[o + 2] & 0xFF;
                 int x = flip ? cw - 1 - k : k;
                 int i = y * cw + x;
                 if (keepPx) pxBuf[i] = 0xFF000000 | (r << 16) | (g << 8) | b;
-                if (isGreen(r, g, b)) {
-                    greenMask[i] = 1;
-                    green++;
-                    colCnt[x]++;
-                    rowCnt[y]++;
+                if (g >= 140 && g - r >= 60 && g - b >= 60) { // bright button green, not dull zombie green
+                    mask[i] = 1;
+                    cols[x]++;
+                    inRow++;
                 } else {
-                    greenMask[i] = 0;
-                    if (r >= 170 && g <= 80 && b <= 80) red++; // merah tombol Exit Bunker
+                    mask[i] = 0;
+                    if (r >= 170 && g <= 80 && b <= 80) red++; // red of the Exit Bunker button
                 }
             }
+            rowCnt[y] = inRow;
+            green += inRow;
         }
         int total = Math.max(1, cw * ch);
         greenPct = green * 100 / total;
@@ -340,9 +385,9 @@ public class CaptureService extends Service {
     }
 
     /**
-     * Cari batas tombol hijau (kolom / baris yang cukup banyak hijaunya, jadi bintik hijau lain diabaikan),
-     * lalu bagi tombol jadi GRID_W x GRID_H kotak kecil: isi tiap kotak = bagian yang BUKAN hijau (tulisan).
-     * Karena mengikuti batas tombol, polanya sama walau kotak kuning digeser atau ukurannya beda.
+     * Find the edges of the green button (columns / rows with enough green, so loose green spots are ignored), then
+     * divide it into GRID_W x GRID_H cells: each holds how much of it is NOT green (the text). Because it follows the
+     * button's edges, the pattern stays the same when the yellow box is moved or resized.
      */
     private boolean buttonPattern(Rect c, int cw, int ch) {
         int maxC = 0, maxR = 0;
@@ -359,8 +404,8 @@ public class CaptureService extends Service {
 
         final int GW = Prefs.GRID_W, GH = Prefs.GRID_H;
         int[] tot = cellTot, non = cellNon;
-        java.util.Arrays.fill(tot, 0);
-        java.util.Arrays.fill(non, 0);
+        Arrays.fill(tot, 0);
+        Arrays.fill(non, 0);
         byte[] mask = greenMask;
         for (int y = y0; y <= y1; y++) {
             int row = (y - y0) * GH / bh * GW, base = y * cw;
@@ -373,30 +418,27 @@ public class CaptureService extends Service {
         for (int i = 0; i < feat.length; i++) {
             feat[i] = (byte) (tot[i] == 0 ? 0 : Math.min(255, non[i] * 255 / tot[i]));
         }
-        // ketuk bagian kiri tombol, bukan tengah: tanda sentuhan tidak menutupi tulisannya
+        // tap the left part, not the middle: the touch mark then doesn't cover the text
         tapCx = c.left + x0 + bw * 0.15f;
         tapCy = c.top + y0 + bh / 2f;
         return true;
     }
 
-    // ------------------------------------------------------------------ simpan contoh
+    // ------------------------------------------------------------------ saving a sample
 
-    /** 1 = simpan contoh Enter Bunker, 2 = simpan contoh Revive. Dikerjakan oleh mesin utama. */
+    /** 1 = save the Enter sample, 2 = save the Revive sample. Done by the engine thread. */
     public static volatile int sampleReq = 0;
-    /** Contoh sedang diambil (dari diambilnya sampleReq sampai selesai disimpan / gagal). */
+    /** A sample is being taken right now. */
     public static volatile boolean sampleBusy = false;
 
-    private void toastMain(String msg) {
-        main.post(() -> Toast.makeText(getApplicationContext(), msg, Toast.LENGTH_LONG).show());
-    }
-
-    private void takeSample(int which, SharedPreferences sp) throws InterruptedException {
-        String name = which == 1 ? "Enter Bunker" : "Revive";
+    private void takeSample(int which) throws InterruptedException {
+        String name = which == 1 ? "Enter" : "Revive";
+        Cfg c = cfg();
         setPaused(false);
         checkSize();
-        Rect box = boxInCapture(sp);
+        Rect box = boxInCapture(c);
         if (box == null) {
-            toastMain("Atur dulu kotak kuning (Atur posisi).");
+            toast("Place the yellow box first (Set positions).");
             return;
         }
         Image old = acquire();
@@ -405,59 +447,59 @@ public class CaptureService extends Service {
         long until = State.now() + 1500;
         while (State.now() < until && (img = acquire()) == null) Thread.sleep(30);
         if (img == null) {
-            toastMain("Belum ada gambar baru dari layar. Coba lagi.");
+            toast("No new picture from the screen yet. Try again.");
             return;
         }
         try {
-            scanBox(img, box, sp.getBoolean(Prefs.FLIP, false), false);
+            scanBox(img, box, c.flip, false);
         } finally {
             img.close();
         }
-        int minPct = Math.max(1, sp.getInt(Prefs.GREEN_PCT, Prefs.D_GREEN_PCT));
-        if (greenPct < minPct || !featOk) {
-            toastMain("Tidak ada tombol hijau di kotak kuning (hijau " + greenPct + "%). Tekan saat tombol "
-                    + name + " terlihat di dalam kotak.");
+        if (greenPct < c.minPct || !featOk) {
+            toast("No green button found in the yellow box (" + greenPct + "% green). Save while the " + name
+                    + " button is showing inside the box.");
             return;
         }
-        String key = which == 1 ? Prefs.REF_ENTER : Prefs.REF_REVIVE;
-        sp.edit().putString(key, Prefs.encode(feat)).apply();
-        String other = sp.getString(which == 1 ? Prefs.REF_REVIVE : Prefs.REF_ENTER, null);
-        int sim = Prefs.similarity(feat, Prefs.decode(other));
-        String msg = "Contoh " + name + " tersimpan.";
+        int sim = Prefs.similarity(feat, which == 1 ? c.refRevive : c.refEnter);
+        Prefs.get(this).edit().putString(which == 1 ? Prefs.REF_ENTER : Prefs.REF_REVIVE, Prefs.encode(feat)).apply();
+        String other = which == 1 ? "Revive" : "Enter";
+        String msg = name + " sample saved.";
         if (sim >= 90) {
-            msg += " Tapi hampir sama dengan contoh " + (which == 1 ? "Revive" : "Enter Bunker") + " (" + sim
-                    + "%). Mungkin tersimpan dari tombol yang salah: simpan ulang.";
+            msg += " But it looks almost the same as your " + other + " sample (" + sim
+                    + "%). One of them was probably saved from the wrong button: save it again.";
         } else if (sim >= 0) {
-            msg += " Beda dengan contoh " + (which == 1 ? "Revive" : "Enter Bunker") + ": mirip " + sim + "%.";
+            msg += " It looks different from your " + other + " sample, as it should (" + sim + "% alike).";
         }
-        State.log("Contoh " + name + " disimpan");
-        toastMain(msg);
+        State.log(name + " sample saved");
+        toast(msg);
     }
 
-    // ------------------------------------------------------------------ mesin utama
+    // ------------------------------------------------------------------ the engine
 
     private void engineLoop() {
-        boolean visible = false;      // tombol Enter Bunker terlihat (hasil gambar terakhir)
-        boolean appearanceTapped = false, otherLogged = false;
-        int freshGreenSinceTap = 0;
+        boolean visible = false;          // the last picture shows Enter Bunker
+        boolean tapped = false;           // this same button was tapped already
+        boolean otherLogged = false;
+        boolean lastTapCut = false;       // the last tap was cut off, so it may be repeated quickly
+        boolean newBunker = true;         // no waiting: nothing tapped yet, or the red Exit button was seen since
+        int redInRow = 0, freshSinceTap = 0;
         long lastTapAt = 0, lastPreview = 0;
-        // catatan waktu (ms): kapan Enter Bunker pertama terlihat, berapa kali diketuk, gambar per detik
-        long seenAt = 0, frameAt = 0, fpsFrom = State.now();
-        int tapsNow = 0, cutsNow = 0, fpsCount = 0, fps = 0, lagMs = -1;
-        boolean lastTapCut = false;   // ketukan terakhir terpotong / gagal: boleh diulang cepat
+        // for the log: when this bunker's button was first and last seen, taps on it, pictures per second, picture age
+        long seenAt = 0, lastSeenAt = 0, frameAt = 0, fpsFrom = State.now();
+        int taps = 0, cuts = 0, fpsCount = 0, fps = 0, lagMs = -1;
+
         while (alive) {
             long start = State.now();
-            int gen = State.wakeGen(); // dibaca sebelum memeriksa permintaan / Auto Enter (lihat State.idle)
-            SharedPreferences sp = Prefs.get(this);
-            int checkMs = Math.max(20, sp.getInt(Prefs.CHECK_MS, Prefs.D_CHECK_MS));
-            boolean waitNewFrame = false;
+            int gen = State.wakeGen(); // read before looking at the switches (see State.idle)
+            Cfg c = cfg();
+            boolean watching = false;
             try {
                 int req = sampleReq;
                 if (req != 0) {
-                    sampleBusy = true; // dinyalakan sebelum sampleReq dikosongkan: tidak ada celah "selesai" palsu
+                    sampleBusy = true; // set before sampleReq is cleared, so it never looks finished too early
                     sampleReq = 0;
                     try {
-                        takeSample(req, sp);
+                        takeSample(req);
                     } finally {
                         sampleBusy = false;
                     }
@@ -467,150 +509,136 @@ public class CaptureService extends Service {
                     setPaused(true);
                     State.inside = false;
                     State.isEnter = false;
-                    visible = false;
-                    appearanceTapped = false;
+                    visible = tapped = false;
+                    newBunker = true;
                     seenAt = 0;
-                    tapsNow = 0;
-                    cutsNow = 0;
-                    // diam sampai Auto Enter dinyalakan / ada permintaan simpan contoh (dulu bangun tiap 150 ms)
-                    State.idle(gen, 5000);
+                    taps = cuts = redInRow = 0;
+                    State.idle(gen, 5000); // until Enter is turned on or a sample is wanted
                     continue;
                 }
                 setPaused(false);
                 checkSize();
-                Rect box = boxInCapture(sp);
-                if (box == null) {
-                    State.enterStatus = "kotak belum diatur (Atur posisi)";
-                    Thread.sleep(300);
+                Rect box = boxInCapture(c);
+                if (box == null || c.refEnter == null) {
+                    State.enterPhase = box == null ? State.E_NO_BOX : State.E_NO_SAMPLE;
+                    State.idle(gen, 300);
                     continue;
                 }
-                byte[] refE = refEnterCache.get(sp, Prefs.REF_ENTER);
-                if (refE == null) {
-                    State.enterStatus = "simpan contoh Enter dulu";
-                    Thread.sleep(300);
-                    continue;
-                }
-                byte[] refR = refReviveCache.get(sp, Prefs.REF_REVIVE);
-                int minPct = Math.max(1, sp.getInt(Prefs.GREEN_PCT, Prefs.D_GREEN_PCT));
-                int minMatch = sp.getInt(Prefs.MIN_MATCH, Prefs.D_MIN_MATCH);
-                boolean green = false;
 
-                waitNewFrame = true;
+                watching = true;
                 Image img = acquire();
                 if (img != null) {
-                    long t0 = State.now();
-                    frameAt = t0;
-                    // telat gambar = sekarang - waktu gambar dibuat sistem (kalau sistem mengisinya)
-                    long imgTs = img.getTimestamp();
-                    long lag = imgTs > 0 ? (System.nanoTime() - imgTs) / 1_000_000L : -1;
+                    long now = State.now();
+                    frameAt = now;
+                    long ts = img.getTimestamp();
+                    long lag = ts > 0 ? (System.nanoTime() - ts) / 1_000_000L : -1;
                     lagMs = lag >= 0 && lag < 5000 ? (int) lag : -1;
                     fpsCount++;
-                    if (t0 - fpsFrom >= 1000) {
-                        fps = (int) (fpsCount * 1000L / (t0 - fpsFrom));
+                    if (now - fpsFrom >= 1000) {
+                        fps = (int) (fpsCount * 1000L / (now - fpsFrom));
                         fpsCount = 0;
-                        fpsFrom = t0;
+                        fpsFrom = now;
                     }
-                    // warna asli hanya disalin kalau gambar pratinjau dibuat dari gambar ini (Cek kotak terbuka)
-                    boolean preview = State.previewWanted && State.now() - lastPreview > 1000;
+                    boolean preview = State.previewWanted && now - lastPreview > 1000;
                     try {
-                        scanBox(img, box, sp.getBoolean(Prefs.FLIP, false), preview);
+                        scanBox(img, box, c.flip, preview);
                     } finally {
                         img.close();
                     }
-                    green = greenPct >= minPct && featOk;
-                    int mE = green ? Prefs.similarity(feat, refE) : -1;
-                    int mR = green && refR != null ? Prefs.similarity(feat, refR) : -1;
-                    // Enter Bunker = cukup mirip contoh Enter, dan (kalau ada contoh Revive) lebih mirip Enter
-                    visible = green && mE >= minMatch && (mR < 0 || mE > mR);
+                    boolean green = greenPct >= c.minPct && featOk;
+                    int mE = green ? Prefs.similarity(feat, c.refEnter) : -1;
+                    int mR = green && c.refRevive != null ? Prefs.similarity(feat, c.refRevive) : -1;
+                    // Enter Bunker = enough like the Enter sample, and more like it than like the Revive sample
+                    visible = green && mE >= c.minMatch && mE > mR;
+                    boolean inside = greenPct < c.minPct && redPct >= c.minPct;
                     State.greenPct = greenPct;
                     State.redPct = redPct;
                     State.matchEnter = mE;
                     State.matchRevive = mR;
                     State.isEnter = visible;
-                    State.inside = greenPct < minPct && redPct >= minPct;
-                    if (visible && appearanceTapped) freshGreenSinceTap++;
+                    State.inside = inside;
+                    redInRow = inside ? redInRow + 1 : 0;
+                    if (redInRow >= EXIT_FRAMES) newBunker = true;
+                    if (visible && tapped) freshSinceTap++;
                     if (green && !visible) {
-                        if (!otherLogged) State.log("Tombol hijau lain (Revive?), tidak diketuk. Mirip Enter " + mE + "%");
+                        if (!otherLogged) State.log("Green button that isn't Enter, skipped (" + mE + "% match)");
                         otherLogged = true;
-                        State.enterStatus = "hijau tapi bukan Enter (" + mE + "%)";
                     } else if (!green) {
                         otherLogged = false;
                     }
+                    if (!visible) State.enterPhase = green ? State.E_OTHER : inside ? State.E_INSIDE : State.E_LOOKING;
                     if (preview) {
-                        lastPreview = State.now();
+                        lastPreview = now;
                         int cw = box.width(), ch = box.height();
                         State.boxPreview = Bitmap.createBitmap(pxBuf, 0, cw, cw, ch, Bitmap.Config.ARGB_8888);
                     }
-                } else {
-                    green = State.matchEnter >= 0; // gambar sama seperti sebelumnya
                 }
 
                 if (!visible) {
-                    if (appearanceTapped) {
-                        State.log((State.inside ? "Masuk bunker (tombol merah terlihat)" : "Tombol hilang")
-                                + " +" + (frameAt - seenAt) + " ms setelah terlihat, ketuk " + tapsNow + "x"
-                                + (cutsNow > 0 ? ", terpotong " + cutsNow + "x" : ""));
+                    tapped = false;
+                    freshSinceTap = 0;
+                    // The button also disappears for a moment while it is pressed (darker), so this bunker is only
+                    // finished when the red Exit button shows, or when nothing came back for a while.
+                    boolean gotIn = redInRow >= EXIT_FRAMES;
+                    if (seenAt != 0 && (gotIn || State.now() - lastSeenAt > 1500)) {
+                        if (taps + cuts > 0) {
+                            State.log((gotIn ? "Inside the bunker +" + (frameAt - seenAt) + " ms after Enter showed"
+                                    : "Enter disappeared, but no Exit button showed") + " \u00B7 " + taps
+                                    + (taps == 1 ? " tap" : " taps") + (cuts > 0 ? ", " + cuts + " cut off" : ""));
+                        }
+                        seenAt = 0;
+                        taps = cuts = 0;
                     }
-                    seenAt = 0;
-                    tapsNow = 0;
-                    cutsNow = 0;
-                    appearanceTapped = false;
-                    freshGreenSinceTap = 0;
-                    if (!green) State.enterStatus = State.inside ? "di dalam bunker" : "menunggu tombol";
                 } else {
-                    if (seenAt == 0) seenAt = frameAt; // gambar pertama yang menunjukkan Enter Bunker
-                    long now = State.now();
-                    int retryMs = Math.max(50, sp.getInt(Prefs.RETRY_MS, Prefs.D_RETRY_MS));
-                    // "Ulang tiap" = jeda wajib setelah SETIAP ketukan, juga kalau tombolnya sempat berkedip
-                    // (Roblox menggelapkan tombol saat ditekan, lalu hijau lagi sebelum server menggantinya
-                    // jadi Exit Bunker: tanpa jeda ini ketukan berikutnya mengenai Exit Bunker).
-                    // Ketukan ulang pada kemunculan yang sama juga butuh 2 gambar BARU yang masih Enter Bunker.
-                    // Jeda penuh hanya setelah ketukan yang BERHASIL; yang terpotong diulang cepat.
-                    boolean cooled = now - lastTapAt >= (lastTapCut ? Math.min(retryMs, CUT_RETRY_MS) : retryMs);
-                    boolean tapNow = cooled && (!appearanceTapped || freshGreenSinceTap >= FRESH_FRAMES);
-                    if (tapNow) {
+                    if (seenAt == 0) seenAt = frameAt;
+                    lastSeenAt = frameAt;
+                    // Roblox darkens a pressed button and shows it green again before it turns into Exit, so tapping the
+                    // SAME bunker again too soon would hit Exit. Hence the wait, unless this is a new bunker.
+                    int wait = lastTapCut ? Math.min(c.retryMs, CUT_RETRY_MS) : c.retryMs;
+                    boolean ready = newBunker || State.now() - lastTapAt >= wait;
+                    if (ready && (!tapped || freshSinceTap >= FRESH_FRAMES)) {
                         int x = Math.round(tapCx * realW / capW), y = Math.round(tapCy * realH / capH);
-                        int tapMs = Math.max(1, sp.getInt(Prefs.TAP_MS, Prefs.D_TAP_MS));
-                        TapService ts = TapService.instance;
-                        boolean ok = ts != null && ts.tap(x, y, tapMs);
+                        TapService service = TapService.instance;
+                        TouchEngine.EnterTap t = service == null ? null : service.touch.tapEnter(x, y, c.tapMs);
+                        boolean ok = t != null && t.ok, first = taps + cuts == 0;
                         if (ok) {
+                            taps++;
                             State.enterTaps++;
-                            tapsNow++;
                         } else {
-                            cutsNow++;
+                            cuts++;
                         }
+                        String line = first ? "Enter seen (" + State.matchEnter + "% match)" : "Enter still there, tapped again";
+                        if (t != null && t.sentAt > 0) {
+                            line += " \u00B7 tap sent +" + (t.sentAt - seenAt) + " ms, done +" + (t.doneAt - seenAt) + " ms";
+                        }
+                        if (!ok) line += " (cut off)";
+                        if (first && lagMs >= 0) line += " \u00B7 picture " + lagMs + " ms old";
+                        if (first && fps > 0) line += " \u00B7 " + fps + " fps";
+                        State.log(line);
                         lastTapCut = !ok;
-                        if (!appearanceTapped) {
-                            // dikirim = jari Enter benar-benar dikirim ke Android (bisa menunggu potongan Hold / Jalan)
-                            String t = ok && ts.lastEnterSentAt > 0 ? " \u00B7 dikirim +" + (ts.lastEnterSentAt - seenAt)
-                                    + " ms, selesai +" + (ts.lastEnterDoneAt - seenAt) + " ms" : "";
-                            State.log("Enter Bunker terlihat (mirip " + State.matchEnter + "%), ketuk"
-                                    + (ok ? "" : " (gagal)") + t
-                                    + (lagMs >= 0 ? " \u00B7 gambar telat " + lagMs + " ms" : "")
-                                    + (fps > 0 ? " \u00B7 " + fps + " fps" : ""));
-                        } else {
-                            State.log("Enter diketuk lagi +" + (State.now() - seenAt) + " ms" + (ok ? "" : " (gagal)"));
-                        }
-                        appearanceTapped = true;
+                        tapped = true;
+                        newBunker = false;
+                        redInRow = 0;
                         lastTapAt = State.now();
-                        freshGreenSinceTap = 0;
-                        State.enterStatus = "Enter terlihat, mengetuk";
-                    } else {
-                        State.enterStatus = cooled ? "masih terlihat, ketuk lagi" : "jeda setelah ketukan";
+                        freshSinceTap = 0;
+                        State.enterPhase = State.E_TAPPED;
+                    } else if (tapped && !ready) {
+                        State.enterPhase = State.E_RETRY;
                     }
                 }
             } catch (InterruptedException e) {
                 break;
             } catch (Throwable e) {
-                CrashLog.note(this, "lihat tombol", e);
+                CrashLog.note(this, "watch box", e);
                 if (e instanceof OutOfMemoryError) pxBuf = new int[0];
                 try { Thread.sleep(500); } catch (InterruptedException ie) { break; }
             }
+            if (!watching) continue;
             try {
-                // jarak minimal antar pemeriksaan, lalu langsung periksa begitu ada gambar baru (maks. 250 ms)
-                long wait = checkMs - (State.now() - start);
+                // at least checkMs between two looks, then look as soon as there is a new picture
+                long wait = c.checkMs - (State.now() - start);
                 if (wait > 0) Thread.sleep(wait);
-                if (waitNewFrame) waitFrame(250);
+                waitFrame(250);
             } catch (InterruptedException e) {
                 break;
             }
