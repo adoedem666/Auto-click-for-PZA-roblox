@@ -2,7 +2,9 @@ package com.pzaautomation;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.media.projection.MediaProjectionConfig;
 import android.media.projection.MediaProjectionManager;
+import android.os.Build;
 import android.os.Bundle;
 import android.widget.Toast;
 
@@ -42,11 +44,39 @@ public class LaunchActivity extends Activity {
         }
         try {
             MediaProjectionManager mpm = getSystemService(MediaProjectionManager.class);
-            startActivityForResult(mpm.createScreenCaptureIntent(), REQ);
+            asking(true);
+            startActivityForResult(question(mpm), REQ);
         } catch (Exception e) {
+            asking(false);
             Toast.makeText(this, "Could not ask for screen capture: " + e.getMessage(), Toast.LENGTH_LONG).show();
             finish();
         }
+    }
+
+    private static Intent question(MediaProjectionManager mpm) {
+        // Android 14 and newer: ask for the whole screen right away, so "A single app" doesn't have to be changed first
+        return Build.VERSION.SDK_INT >= 34
+                ? mpm.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+                : mpm.createScreenCaptureIntent();
+    }
+
+    /** The panel is hidden while Android asks, because it would cover the question. */
+    private static void asking(boolean on) {
+        TapService ts = TapService.instance;
+        if (ts != null) ts.setAsking(on);
+    }
+
+    /** You left without answering (the question itself doesn't stop this screen). */
+    @Override
+    protected void onStop() {
+        super.onStop();
+        asking(false);
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        asking(false);
     }
 
     private boolean startEnter() {
@@ -56,6 +86,7 @@ public class LaunchActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        asking(false);
         if (requestCode == REQ) {
             if (resultCode == RESULT_OK && data != null) {
                 Intent i = new Intent(this, CaptureService.class);

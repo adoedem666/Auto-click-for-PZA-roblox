@@ -69,7 +69,7 @@ public class TapService extends AccessibilityService {
         touch.start();
         alive = true;
         instance = this;
-        State.log("Touch service on" + (Prefs.get(this).getBoolean(Prefs.LONG_MODE, false) ? " (Long press mode)" : ""));
+        State.log("Touch service on \u00B7 " + State.device() + (Prefs.get(this).getBoolean(Prefs.LONG_MODE, false) ? " (Long press mode)" : ""));
         if (Prefs.get(this).getBoolean(Prefs.PANEL_SHOWN, false)) showPanel();
     }
 
@@ -302,13 +302,20 @@ public class TapService extends AccessibilityService {
 
     private static final String[] NAMES = { "Hold", "Enter", "Tap", "Walk" };
 
-    /** A window of the app that tells the touch engine when your finger is on it (see TouchEngine.panelTouch). */
+    /**
+     * The panel or the small bar. Tells the touch engine when your finger is on it (TouchEngine.panelTouch) and when it
+     * touches the screen anywhere else (TouchEngine.screenTouch; needs watchTouches).
+     */
     private final class PanelLayout extends LinearLayout {
         PanelLayout() { super(TapService.this); }
 
         @Override
         public boolean dispatchTouchEvent(MotionEvent e) {
             int a = e.getActionMasked();
+            if (a == MotionEvent.ACTION_OUTSIDE) {
+                touch.screenTouch(e.getDeviceId());
+                return true;
+            }
             if (a == MotionEvent.ACTION_DOWN) {
                 // touches made by the app itself have device id 0 or -1; only a real finger counts
                 if (e.getDeviceId() > 0) touch.panelTouch(true);
@@ -317,6 +324,29 @@ public class TapService extends AccessibilityService {
             }
             return super.dispatchTouchEvent(e);
         }
+    }
+
+    /** Android also tells this window that a finger went down somewhere else (not where). */
+    private static void watchTouches(WindowManager.LayoutParams lp) {
+        lp.flags |= WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH;
+    }
+
+    // ================================================================== Android's screen capture question
+
+    private boolean asking = false;
+
+    /** Android's question is shown or gone: the panel would cover it, so it is hidden meanwhile. */
+    void setAsking(boolean on) {
+        asking = on;
+        touch.setAsking(on);
+        applyAsking();
+        updatePanel();
+    }
+
+    private void applyAsking() {
+        int v = asking ? View.GONE : View.VISIBLE;
+        if (panel != null) panel.setVisibility(v);
+        if (mini != null) mini.setVisibility(v);
     }
 
     // ================================================================== panel
@@ -381,6 +411,11 @@ public class TapService extends AccessibilityService {
         main.post(() -> {
             if (panel != null && !minimized && !panelHiddenForEdit) panel.requestLayout();
             if (mini != null) mini.post(() -> keepOnScreen(mini, lpMini));
+            if (toolbar != null) {
+                tbX = tbY = -1; // the bar has another width in the other direction
+                hideToolbar();
+                showToolbar();
+            }
         });
     }
 
@@ -404,6 +439,8 @@ public class TapService extends AccessibilityService {
             SharedPreferences sp = Prefs.get(this);
             panelLp = overlayParams(sp.getInt(Prefs.PANEL_X, dp(12)), sp.getInt(Prefs.PANEL_Y, dp(40)),
                     dp(300), ViewGroup.LayoutParams.WRAP_CONTENT);
+            watchTouches(panelLp);
+            applyAsking();
             makeDraggable(title, panel, panelLp, () -> { keepOnScreen(panel, panelLp); savePanelPos(); });
             try {
                 wm.addView(panel, panelLp);
@@ -515,6 +552,17 @@ public class TapService extends AccessibilityService {
         b.setMinimumHeight(dp(44));
         b.setBackground(rounded(bg, 10));
         return b;
+    }
+
+    /** ⠿ at the start of a bar: drag it from here. */
+    private TextView grip() {
+        TextView g = chip("\u283F", 16, 0x00000000, 0xFF8E8E8E);
+        g.setPadding(dp(4), 0, dp(4), 0);
+        g.setMinHeight(dp(44));
+        g.setMinimumHeight(dp(44));
+        g.setMinWidth(dp(28));
+        g.setContentDescription("Drag the bar");
+        return g;
     }
 
     private void buildPanel() {
@@ -747,12 +795,7 @@ public class TapService extends AccessibilityService {
         mini.setGravity(Gravity.CENTER_VERTICAL);
         mini.setPadding(dp(5), dp(5), dp(5), dp(5));
         mini.setBackground(rounded(BG_PANEL, MINI_H / 2f + 5)); // fully round ends
-        TextView grip = chip("\u283F", 16, 0x00000000, 0xFF8E8E8E);
-        grip.setPadding(dp(4), 0, dp(4), 0);
-        grip.setMinHeight(dp(44));
-        grip.setMinimumHeight(dp(44));
-        grip.setMinWidth(dp(28));
-        grip.setContentDescription("Drag the bar");
+        TextView grip = grip();
         mini.addView(grip);
         int[] order = { 0, 3, 1, 2 };
         for (int j = 0; j < 4; j++) {
@@ -774,6 +817,8 @@ public class TapService extends AccessibilityService {
         Arrays.fill(miniShown, -1);
 
         lpMini = overlayParams(panelLp.x, panelLp.y, ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        watchTouches(lpMini);
+        applyAsking();
         makeDraggable(grip, mini, lpMini, () -> { keepOnScreen(mini, lpMini); savePanelPos(); });
         try {
             wm.addView(mini, lpMini);
@@ -846,7 +891,6 @@ public class TapService extends AccessibilityService {
     private WindowManager.LayoutParams boxLp;
     private boolean markersVisible = false, panelHiddenForEdit = false;
     private LinearLayout toolbar;
-    private TextView tbHold, tbTap, tbWalk;
 
     private void startEdit() {
         if (markersVisible) return;
@@ -855,6 +899,8 @@ public class TapService extends AccessibilityService {
             try { wm.removeView(panel); } catch (Exception ignored) { }
             panelHiddenForEdit = true;
         }
+        // the first time, start with the steps
+        tbOpen = Prefs.hasRef(Prefs.get(this), Prefs.REF_ENTER) ? S_NONE : S_HELP;
         showMarkers();
         showToolbar();
     }
@@ -873,7 +919,7 @@ public class TapService extends AccessibilityService {
         updatePanel();
     }
 
-    private TextView countRow(LinearLayout parent, String label, String hint, String kind, int color) {
+    private void countRow(LinearLayout parent, String label, String hint, String kind, int color) {
         LinearLayout r = row();
         View dot = new View(this);
         GradientDrawable dd = new GradientDrawable();
@@ -888,6 +934,8 @@ public class TapService extends AccessibilityService {
         minus.setContentDescription("Fewer: " + label);
         minus.setOnClickListener(v -> { haptic(v); stepCount(kind, -1); });
         TextView val = text(15, Color.WHITE, true);
+        val.setText(kind.equals(Prefs.WALK) ? (Prefs.count(Prefs.get(this), kind) > 0 ? "on" : "off")
+                : String.valueOf(Prefs.count(Prefs.get(this), kind)));
         val.setGravity(Gravity.CENTER);
         val.setMinWidth(dp(40));
         TextView plus = stepBtn("+");
@@ -897,98 +945,36 @@ public class TapService extends AccessibilityService {
         r.addView(minus, wrap(6));
         r.addView(val, wrap(0));
         r.addView(plus, wrap(0));
+        r.setPadding(dp(8), 0, dp(3), 0);
         parent.addView(r, fill(6));
-        return val;
     }
 
-    private TextView tbSaveEnter, tbSaveRevive;
-    private WindowManager.LayoutParams toolbarLp;
-    /** Where the toolbar was dragged to (it is rebuilt when a count changes). -1 = not dragged yet. */
+    /** Dark versions of the marker colours, so white text on them is easy to read. */
+    private static final int HOLD_CHIP = 0xFF7B1FA2, TAP_CHIP = 0xFF1565C0, WALK_CHIP = 0xFF00695C;
+
+    /** What is open below the bar. */
+    private static final int S_NONE = 0, S_HOLD = 1, S_TAP = 2, S_WALK = 3, S_HELP = 4;
+    private int tbOpen = S_NONE;
+    /** Where the bar was dragged to (it is rebuilt when something changes). -1 = not dragged yet. */
     private int tbX = -1, tbY = -1;
-    /** A sample is being taken: box, markers and toolbar are hidden for a moment. */
+    /** A sample is being taken: box, markers and bar are hidden for a moment. */
     private boolean sampling = false;
 
+    /**
+     * [⠿ drag] [H 1] [T 0] [J on] [Save Enter] [Save Revive] [?] [Done], as thin as possible: the buttons you want to save
+     * appear in the middle of the screen. H, T, J and ? open one more line below it. On a narrow screen the two Save
+     * buttons get a line of their own.
+     */
     private void showToolbar() {
         if (toolbar != null) return;
-        toolbar = new LinearLayout(this);
-        toolbar.setOrientation(LinearLayout.VERTICAL);
-        toolbar.setPadding(dp(12), dp(8), dp(12), dp(12));
-        toolbar.setBackground(rounded(BG_PANEL, 14));
-
-        LinearLayout r1 = row();
-        TextView tt = text(14, Color.WHITE, true);
-        tt.setText("\u283F  Set positions");
-        tt.setSingleLine(true);
-        tt.setMinHeight(dp(44));
-        tt.setGravity(Gravity.CENTER_VERTICAL);
-        tt.setPadding(0, 0, dp(10), 0);
-        TextView done = chip("Done", 14, BTN_GREEN, Color.WHITE);
-        done.setMinHeight(dp(44));
-        done.setPadding(dp(18), 0, dp(18), 0);
-        done.setBackground(rounded(BTN_GREEN, 10));
-        done.setOnClickListener(v -> { haptic(v); endEdit(); });
-        r1.addView(tt, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        r1.addView(done, wrap(10));
-        toolbar.addView(r1);
-
-        // the rest scrolls, so nothing is cut off on a short landscape screen
-        LinearLayout body = new LinearLayout(this);
-        body.setOrientation(LinearLayout.VERTICAL);
-        CappedScroll scroll = new CappedScroll(r1, toolbar);
-        scroll.addView(body, new ScrollView.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        toolbar.addView(scroll, fill(2));
-
-        tbHold = countRow(body, "Hold points (H)", "Stay pressed, like the bunker skill", Prefs.HOLD, HOLD_COLOR);
-        tbTap = countRow(body, "Tap points (T)", "Tapped again and again", Prefs.TAP, TAP_COLOR);
-        tbWalk = countRow(body, "Joystick (J)", "Walks from J toward J\u2192", Prefs.WALK, WALK_COLOR);
-
-        View div = new View(this);
-        div.setBackgroundColor(0xFF333333);
-        LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
-        divLp.topMargin = dp(10);
-        body.addView(div, divLp);
-
-        // button samples: saved here, next to the yellow box that is being placed
-        LinearLayout sh = row();
-        View sq = new View(this);
-        GradientDrawable sd = new GradientDrawable();
-        sd.setStroke(dp(2), BOX_COLOR);
-        sd.setCornerRadius(dp(2));
-        sq.setBackground(sd);
-        LinearLayout.LayoutParams sql = new LinearLayout.LayoutParams(dp(12), dp(12));
-        sql.rightMargin = dp(8);
-        sh.addView(sq, sql);
-        LinearLayout st = nameAndHint("Button samples (yellow box)", "Teach the app what the buttons look like");
-        sh.addView(st);
-        body.addView(sh, fill(10));
-
-        LinearLayout samples = row();
-        tbSaveEnter = chip("Save Enter", 13, BTN, Color.WHITE);
-        tbSaveEnter.setMinHeight(dp(44));
-        tbSaveEnter.setOnClickListener(v -> { haptic(v); saveSampleFromEdit(1); });
-        tbSaveRevive = chip("Save Revive", 13, BTN, Color.WHITE);
-        tbSaveRevive.setMinHeight(dp(44));
-        tbSaveRevive.setOnClickListener(v -> { haptic(v); saveSampleFromEdit(2); });
-        samples.addView(tbSaveEnter, weight(0));
-        samples.addView(tbSaveRevive, weight(6));
-        body.addView(samples, fill(6));
-
-        TextView hint = text(11, 0xFFA8A8A8, false);
-        hint.setText("1. Drag every marker to its place. The farther J\u2192 is from J, the faster you walk.\n"
-                + "2. Put the yellow box around the whole Enter Bunker button, only a little bigger. Drag its corner to resize.\n"
-                + "3. While Enter Bunker is showing in the box, tap Save Enter. When you die and Revive is showing, "
-                + "tap Save Revive, so the app never confuses the two.\n"
-                + "Keep the panel off the yellow box while playing, or the app can't see the button.");
-        body.addView(hint, fill(8));
-
         Point real = realSize();
-        int w = Math.min(dp(320), real.x - dp(16));
-        final WindowManager.LayoutParams lp = overlayParams(tbX >= 0 ? tbX : (real.x - w) / 2,
-                tbY >= 0 ? tbY : dp(8), w, ViewGroup.LayoutParams.WRAP_CONTENT);
-        toolbarLp = lp;
+        int most = real.x - dp(8);
+        int w = buildToolbar(true);
+        if (w > most) w = Math.min(most, Math.max(buildToolbar(false), dp(320)));
         final LinearLayout tb = toolbar;
-        makeDraggable(tt, tb, lp, () -> { keepOnScreen(tb, lp); tbX = lp.x; tbY = lp.y; });
+        final WindowManager.LayoutParams lp = overlayParams(tbX >= 0 ? tbX : (real.x - w) / 2,
+                tbY >= 0 ? tbY : dp(6), w, ViewGroup.LayoutParams.WRAP_CONTENT);
+        makeDraggable(tbGrip, tb, lp, () -> { keepOnScreen(tb, lp); tbX = lp.x; tbY = lp.y; });
         tb.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
             if (b - t != ob - ot) v.post(() -> keepOnScreen(tb, lp));
         });
@@ -996,31 +982,116 @@ public class TapService extends AccessibilityService {
             wm.addView(tb, lp);
         } catch (Exception e) {
             toolbar = null;
-            return;
         }
-        updateToolbar();
     }
 
-    private void updateToolbar() {
-        if (toolbar == null) return;
+    private TextView tbGrip;
+
+    /** Builds the bar and returns how wide it wants to be. */
+    private int buildToolbar(boolean oneLine) {
         SharedPreferences sp = Prefs.get(this);
-        tbHold.setText(String.valueOf(Prefs.count(sp, Prefs.HOLD)));
-        tbTap.setText(String.valueOf(Prefs.count(sp, Prefs.TAP)));
-        tbWalk.setText(Prefs.count(sp, Prefs.WALK) > 0 ? "on" : "0");
-        boolean hasE = Prefs.hasRef(sp, Prefs.REF_ENTER), hasR = Prefs.hasRef(sp, Prefs.REF_REVIVE);
-        tbSaveEnter.setText(hasE ? "\u2713 Save Enter" : "Save Enter");
-        tbSaveEnter.setBackground(rounded(hasE ? CARD_ON : BTN, 10));
-        tbSaveRevive.setText(hasR ? "\u2713 Save Revive" : "Save Revive");
-        tbSaveRevive.setBackground(rounded(hasR ? CARD_ON : BTN, 10));
+        toolbar = new LinearLayout(this);
+        toolbar.setOrientation(LinearLayout.VERTICAL);
+        toolbar.setPadding(dp(5), dp(5), dp(5), dp(5));
+        toolbar.setBackground(rounded(BG_PANEL, 14));
+
+        LinearLayout line = row();
+        tbGrip = grip();
+        line.addView(tbGrip);
+        line.addView(sectionChip(S_HOLD, "H", Prefs.count(sp, Prefs.HOLD), HOLD_CHIP, "Hold points"), wrap(2));
+        line.addView(sectionChip(S_TAP, "T", Prefs.count(sp, Prefs.TAP), TAP_CHIP, "Tap points"), wrap(6));
+        line.addView(sectionChip(S_WALK, "J", Prefs.count(sp, Prefs.WALK), WALK_CHIP, "Joystick"), wrap(6));
+        LinearLayout saves = oneLine ? line : row();
+        saves.addView(saveChip(1, "Save Enter", Prefs.hasRef(sp, Prefs.REF_ENTER)), oneLine ? wrap(6) : weight(0));
+        saves.addView(saveChip(2, "Save Revive", Prefs.hasRef(sp, Prefs.REF_REVIVE)), oneLine ? wrap(6) : weight(6));
+        if (!oneLine) line.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f)); // ? and Done go to the right
+        TextView help = squareBtn("?", 16, BTN);
+        help.setContentDescription("How to set positions");
+        mark(help, BTN, tbOpen == S_HELP);
+        help.setOnClickListener(v -> { haptic(v); openSection(S_HELP); });
+        line.addView(help, wrap(6));
+        TextView done = squareBtn("Done", 14, BTN_GREEN);
+        done.setPadding(dp(14), 0, dp(14), 0);
+        done.setOnClickListener(v -> { haptic(v); endEdit(); });
+        line.addView(done, wrap(6));
+        toolbar.addView(line);
+        if (!oneLine) toolbar.addView(saves, fill(6));
+
+        switch (tbOpen) {
+            case S_HOLD:
+                countRow(toolbar, "Hold points (H)", "Stay pressed, like the bunker skill", Prefs.HOLD, HOLD_COLOR);
+                break;
+            case S_TAP:
+                countRow(toolbar, "Tap points (T)", "Tapped again and again", Prefs.TAP, TAP_COLOR);
+                break;
+            case S_WALK:
+                countRow(toolbar, "Joystick (J)", "Walks from J toward J\u2192. Farther apart is faster", Prefs.WALK, WALK_COLOR);
+                break;
+            case S_HELP:
+                TextView steps = text(12, 0xFFD0D0D0, false);
+                steps.setPadding(dp(8), 0, dp(8), dp(6));
+                steps.setText("1. Drag H to your bunker skill, J to the joystick and J\u2192 to where the thumb should go. "
+                        + "Tap H, T or J up here to add or remove points.\n"
+                        + "2. Put the yellow box around the whole Enter Bunker button, only a little bigger. "
+                        + "Drag its corner to resize it.\n"
+                        + "3. While Enter Bunker is showing in the box, tap Save Enter. When you die and Revive is showing, "
+                        + "tap Save Revive, so the app never confuses the two.\n"
+                        + "Everything here hides for a moment while it saves. If something is in the way, drag this bar by \u283F.");
+                CappedScroll scroll = new CappedScroll(line, toolbar);
+                scroll.addView(steps, new ScrollView.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                toolbar.addView(scroll, fill(6));
+                break;
+            default:
+        }
+        int any = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED);
+        line.measure(any, any);
+        return line.getMeasuredWidth() + toolbar.getPaddingLeft() + toolbar.getPaddingRight();
+    }
+
+    /** H, T or J with how many there are (grey = none). Opens the line where that is changed. */
+    private TextView sectionChip(int section, String letter, int n, int color, String name) {
+        String value = section == S_WALK ? (n > 0 ? "on" : "off") : String.valueOf(n);
+        TextView b = squareBtn(letter + " " + value, 14, BTN);
+        b.setSingleLine(true);
+        b.setPadding(dp(12), 0, dp(12), 0);
+        b.setContentDescription(name + ": " + value + ". Tap to change");
+        mark(b, n > 0 ? color : BTN, tbOpen == section);
+        b.setOnClickListener(v -> { haptic(v); openSection(section); });
+        return b;
+    }
+
+    /** Save the button that is in the yellow box right now. Green with a check mark = there is a sample. */
+    private TextView saveChip(int which, String label, boolean saved) {
+        TextView b = squareBtn(saved ? "\u2713 " + label : label, 13, saved ? CARD_ON : BTN);
+        b.setSingleLine(true);
+        b.setPadding(dp(12), 0, dp(12), 0);
+        b.setContentDescription(label + (saved ? ". There is a saved sample, this replaces it" : ". Not saved yet"));
+        b.setOnClickListener(v -> { haptic(v); saveSampleFromEdit(which); });
+        return b;
+    }
+
+    /** White edge = this one is open below the bar. */
+    private void mark(TextView b, int color, boolean open) {
+        GradientDrawable d = rounded(color, 10);
+        if (open) d.setStroke(dp(2), Color.WHITE);
+        b.setBackground(d);
+    }
+
+    private void openSection(int section) {
+        tbOpen = tbOpen == section ? S_NONE : section;
+        hideToolbar();
+        showToolbar();
     }
 
     /**
-     * Save a sample from Set positions. The yellow box (it has a see-through colour), the markers and the toolbar are
+     * Save a sample from Set positions. The yellow box (it has a see-through colour), the markers and the bar are
      * hidden first so they aren't in the picture, and come back when the sample has been taken.
      */
     private void saveSampleFromEdit(int which) {
         if (sampling || !markersVisible) return;
         sampling = true;
+        tbOpen = S_NONE;
         hideMarkers(); // also saves the box, so the sample is taken where it is now
         hideToolbar();
         main.postDelayed(() -> {

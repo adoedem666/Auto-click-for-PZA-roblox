@@ -16,8 +16,8 @@ import java.util.List;
  * Normal mode: the fingers that stay down are sent in short pieces that Android joins into one endless press. Taps
  * travel inside those pieces, so Hold and Walk never let go for them.
  *
- * Four things about Android (MotionEventInjector, the same from Android 8 to 15) that this depends on. Up to 1.13 the
- * first two cut Hold / Walk again and again, which looked like the phone's fault:
+ * Five things about Android that this depends on (1 to 4: MotionEventInjector, from Android 8 on). Up to 1.13 the first
+ * two cut Hold / Walk again and again, which looked like the phone's fault:
  * 1. A joined piece is cancelled when a NEW finger starts at its very first moment. So everything new in a joined piece
  *    starts {@link #JOIN_GAP} ms later.
  * 2. A piece in which nothing happens at all (fingers that just stay down) is reported as cancelled. So one finger moves
@@ -28,6 +28,10 @@ import java.util.List;
  * 4. Finger numbers (0..10) are not given back while any finger stays down; when they run out, everything new gets number
  *    10. So while Hold / Walk is down only ONE short tap is pressed at any moment, and a finger that has to stay down is
  *    only added while there are free numbers (otherwise everything is pressed anew at once, about 1 ms).
+ * 5. When you touch the game, Android takes the app's fingers away from it. Up to Android 15 it reports that as
+ *    cancelled. Android 16 can do it without a word (motion_event_injector_cancel_fix): every following piece is reported
+ *    as fine, but nothing in it reaches the game, not even an Enter tap, until something is pressed anew. In 1.14 that
+ *    stopped everything for good. So the panel tells this class about your touches, see {@link #screenTouch}.
  *
  * Long press mode: a backup for phones that still cut the joined press. One long press at a time, pressed again shortly
  * before it ends.
@@ -118,6 +122,8 @@ final class TouchEngine {
         final int x, y;
         final long ms;
         private boolean finished;
+        /** Press everything anew for this tap instead of joining the fingers that are down. */
+        private boolean anew;
         /** The tap went through. false = cut off or not sent. */
         boolean ok;
         /** When it was sent to Android and when it was finished (State.now). */
@@ -130,9 +136,14 @@ final class TouchEngine {
         }
     }
 
-    /** Tap Enter as soon as possible, before anything else. Waits until it is done. */
-    EnterTap tapEnter(int x, int y, long ms) throws InterruptedException {
+    /**
+     * Tap Enter as soon as possible, before anything else. Waits until it is done.
+     * anew: the last tap did nothing at all, so the game may not be getting the app's fingers anymore (see 5. in the
+     * class description). Hold and Walk let go for about 1 ms.
+     */
+    EnterTap tapEnter(int x, int y, long ms, boolean anew) throws InterruptedException {
         EnterTap t = new EnterTap(x, y, ms);
+        t.anew = anew;
         if (x < 0 || y < 0) return t;
         long until = State.now() + ms + 3000;
         synchronized (lock) {
@@ -164,6 +175,53 @@ final class TouchEngine {
             t.finished = true;
             lock.notifyAll();
         }
+    }
+
+    // ------------------------------------------------------------------ your finger on the game
+
+    /** You touched the game, so whatever the app was holding there is gone. */
+    private volatile boolean lost = false;
+    private long lostLogAt = -10_000;
+
+    /**
+     * A finger went down outside the app's own windows. The app's own touches come by here as well, but those don't
+     * belong to a real device (their id is 0 or -1).
+     */
+    void screenTouch(int deviceId) {
+        if (deviceId <= 0) return;
+        State.pausedUntil = State.now() + AFTER_TOUCH;
+        lost = true;
+        poke();
+    }
+
+    /** Forget the fingers you took away. They are not lifted: for the game they are gone already. */
+    private void dropLost() {
+        if (!lost) return;
+        lost = false;
+        boolean held = !down.isEmpty() || live != null;
+        if (live != null) countLongTaps(cfg(), false);
+        live = null;
+        down.clear();
+        pieces = 0;
+        if (!held) return;
+        State.holdCuts++;
+        long now = State.now();
+        if (now - lostLogAt > 3000) { // not a line for every touch while you play along
+            lostLogAt = now;
+            State.log("You touched the screen: Hold / Walk press again in " + AFTER_TOUCH / 1000.0 + " s");
+        }
+    }
+
+    // ------------------------------------------------------------------ Android's screen capture question
+
+    /** The question is on the screen: touch nothing, or the app could answer it for you. */
+    private volatile boolean asking = false;
+
+    void setAsking(boolean on) {
+        if (asking == on) return;
+        if (!on) State.pausedUntil = State.now() + AFTER_TOUCH; // you just touched the screen to answer
+        asking = on;
+        poke();
     }
 
     // ------------------------------------------------------------------ your finger on the app's own panel
@@ -233,7 +291,7 @@ final class TouchEngine {
 
     /** The fingers that should be down right now: {x, y, slide to x, slide to y}. */
     private int[][] wanted(Cfg c) {
-        if (State.now() < State.pausedUntil || panelTouched()) return NONE;
+        if (State.now() < State.pausedUntil || panelTouched() || asking) return NONE;
         boolean hold = State.holdOn && c.hold.length > 0 && (c.keepInside || !State.inside);
         boolean walk = State.walkOn && c.walk != null;
         if (c == wantedCfg && hold == wantedHold && walk == wantedWalk) return wantedLast;
@@ -325,7 +383,7 @@ final class TouchEngine {
     private boolean tapWasOn = false;
 
     private boolean tapping(Cfg c) {
-        boolean on = State.tapOn && c.taps.length > 0 && !panelTouched();
+        boolean on = State.tapOn && c.taps.length > 0 && !panelTouched() && !asking;
         if (on && !tapWasOn) {
             tapDue = State.now();
             tapNext = 0;
@@ -417,6 +475,7 @@ final class TouchEngine {
                         cutsInRow = 0;
                     }
                 }
+                dropLost();
                 if (longMode) stepLong(); else stepJoined(cfg());
             } catch (InterruptedException e) {
                 break;
@@ -492,6 +551,7 @@ final class TouchEngine {
         int[][] want = longMode ? NONE : wanted(c);
         boolean tapping = tapping(c);
         EnterTap enter = takeEnter();
+        if (enter != null && enter.anew) down.clear(); // not a joined piece, so Android swaps old for new at once
         boolean fingers = want.length > 0 || !down.isEmpty();
         long now = State.now();
         if (down.isEmpty()) idsUsed = 0;
@@ -584,7 +644,7 @@ final class TouchEngine {
             down.addAll(next);
             idsUsed += added + (enter != null ? 1 : 0) + (taps != null ? taps.starts.size() : 0);
             if (taps != null) tapped(c, taps, taps.starts.size(), sent.at, fingers);
-            finish(enter, true);
+            finish(enter, !lost); // you touched the screen during this piece: the tap may not have arrived
             return;
         }
         boolean early = pieces <= 1;
@@ -700,7 +760,7 @@ final class TouchEngine {
         if (enter != null) {
             enter.sentAt = s.at;
             int r = await(s, enter.ms + 20, false);
-            finish(enter, r == NO_ANSWER || r == DONE); // still pressed after the tap: it went through
+            finish(enter, !lost && (r == NO_ANSWER || r == DONE)); // still pressed after the tap: it went through
         }
     }
 }
