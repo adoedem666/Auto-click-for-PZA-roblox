@@ -56,10 +56,12 @@ public class MainActivity extends Activity {
     private TextView setupSummaryAction, stepA11y, stepNotif, a11yBtn, notifBtn, restrictedHint, restrictedBtn;
     private boolean setupOpen = false;
 
-    private TextView refLine, segOne, segAll;
-    private Section boxSection, logSection;
-    private ImageView boxImage;
-    private TextView boxInfo, logText;
+    private TextView spotLine, segOne, segAll;
+    private View swatch;
+    private int shownColor = -2;
+    private Section spotSection, logSection;
+    private ImageView spotImage;
+    private TextView spotInfo, logText;
     private Bitmap shownBitmap;
     private int shownLogVersion = -1;
     private boolean resumed = false;
@@ -205,22 +207,26 @@ public class MainActivity extends Activity {
 
         // ---------------------------------------------------------- Enter
         LinearLayout ent = card(root, 12);
-        about(ent, "Enter", "Watches the yellow box and taps the green Enter Bunker button the moment it appears. "
-                + "It goes before Tap and doesn't make Hold or Walk let go.");
-        refLine = text(ent, "", 13, SEC, false);
-        refLine.setPadding(0, dp(8), 0, 0);
+        about(ent, "Enter", "Watches one spot on the Enter Bunker button (E) and taps it once, the moment it shows the color "
+                + "you picked. When the color is gone and comes back, it taps again. It goes before Tap and doesn't make Hold or "
+                + "Walk let go.");
+        LinearLayout sl = row(ent);
+        sl.setPadding(0, dp(8), 0, 0);
+        swatch = new View(this);
+        LinearLayout.LayoutParams swl = new LinearLayout.LayoutParams(dp(18), dp(18));
+        swl.rightMargin = dp(8);
+        sl.addView(swatch, swl);
+        spotLine = text(sl, "", 13, SEC, false);
         stepper(ent, "Tap length", "How long it presses the button. Shorter gets you in sooner, but if it's too short the "
                 + "game may miss the tap.", Prefs.TAP_MS, Prefs.D_TAP_MS, Prefs.TAP_STEPS, " ms");
-        stepper(ent, "Retry after", "Only when the same button is still there after a tap. Too short can tap Exit by mistake. "
-                + "A new bunker is always tapped at once.", Prefs.RETRY_MS, Prefs.D_RETRY_MS, Prefs.RETRY_STEPS, " ms");
+        stepper(ent, "Retry after", "Only when the color is still there after a tap, so the tap probably missed. Too short can "
+                + "tap Exit by mistake. A new bunker is always tapped at once.", Prefs.RETRY_MS, Prefs.D_RETRY_MS,
+                Prefs.RETRY_STEPS, " ms");
 
         // ---------------------------------------------------------- Hold and Walk
         LinearLayout hold = card(root, 12);
         about(hold, "Hold", "Keeps a finger pressed on your hold points (H), for example on the bunker skill, so the next "
                 + "bunker drops by itself.");
-        toggle(hold, "Keep holding inside the bunker", "On: the skill stays pressed, so the next bunker is ready sooner. "
-                + "Off: it lets go while the red Exit button shows (only works while Enter is on).", Prefs.HOLD_INSIDE, true);
-
         LinearLayout walk = card(root, 12);
         about(walk, "Walk", "Pushes the joystick in one direction and keeps it there, for example to stay against the edge of "
                 + "the map when zombies push you. Place J on the joystick and J\u2192 where the thumb should go: farther "
@@ -255,53 +261,28 @@ public class MainActivity extends Activity {
         list.setBackground(rounded(CARD, 14, STROKE));
         root.addView(list, fillLp(12));
 
-        boxSection = section(list, "What the yellow box sees", "", false);
-        text(boxSection.body, "Use this to check that the box is in the right place. The picture updates every second while "
-                + "Enter is on.", 12, SUB, false);
-        boxImage = new ImageView(this);
-        boxImage.setAdjustViewBounds(true);
-        boxImage.setMaxHeight(dp(140));
-        boxImage.setScaleType(ImageView.ScaleType.FIT_START);
-        boxSection.body.addView(boxImage, fillLp(8));
-        boxInfo = text(boxSection.body, "", 13, SEC, false);
-        boxInfo.setPadding(0, dp(6), 0, 0);
-        boxSection.onToggle = this::updatePreviewWanted;
+        spotSection = section(list, "What E sees", "", false);
+        text(spotSection.body, "Use this to check that E is in the right place. The white square is the spot that is watched. The "
+                + "picture updates every second while Enter is on.", 12, SUB, false);
+        spotImage = new ImageView(this);
+        spotImage.setAdjustViewBounds(true);
+        spotImage.setMaxHeight(dp(140));
+        spotImage.setScaleType(ImageView.ScaleType.FIT_START);
+        spotSection.body.addView(spotImage, fillLp(8));
+        spotInfo = text(spotSection.body, "", 13, SEC, false);
+        spotInfo.setPadding(0, dp(6), 0, 0);
+        spotSection.onToggle = this::updatePreviewWanted;
 
-        Section adv = section(list, "Advanced", "Only needed when something isn't recognised", true);
-        stepper(adv.body, "Look at the box every", "Shortest time between two looks. Lower reacts faster, higher saves "
+        Section adv = section(list, "Advanced", "Only needed when something doesn't work", true);
+        stepper(adv.body, "Look at the spot every", "Shortest time between two looks. Lower reacts faster, higher saves "
                 + "battery.", Prefs.CHECK_MS, Prefs.D_CHECK_MS, Prefs.CHECK_STEPS, " ms");
-        stepper(adv.body, "Sample match", "How much a button must look like your Enter sample. Lower it if Enter is missed, "
-                + "raise it if the wrong button is tapped.", Prefs.MIN_MATCH, Prefs.D_MIN_MATCH, Prefs.MATCH_STEPS, " %");
-        stepper(adv.body, "Green needed", "How much of the yellow box must be bright green to count as a button. Lower it if "
-                + "your box is much bigger than the button.", Prefs.GREEN_PCT, Prefs.D_GREEN_PCT, Prefs.GREEN_STEPS, " %");
-        toggle(adv.body, "Picture is upside down", "Turn on only if the picture under \"What the yellow box sees\" is upside "
-                + "down.", Prefs.FLIP, false);
+        toggle(adv.body, "Picture is upside down", "Turn on only if the picture under \"What E sees\" is upside down.", Prefs.FLIP, false);
         toggle(adv.body, "Long press mode (backup)", "Leave this off. Turn it on only if Hold or Walk keeps letting go while "
                 + "you don't touch the screen. It uses one long press at a time, so Hold and Walk let go very briefly at every "
                 + "Enter tap and every few seconds.", Prefs.LONG_MODE, false, on -> {
                     TapService ts = TapService.instance;
                     if (ts != null) ts.touch.setLongMode(on);
                 });
-        LinearLayout refBtns = row(adv.body);
-        refBtns.setPadding(0, dp(14), 0, 0);
-        TextView delE = chip("Delete Enter sample", BTN, v -> {
-            sp.edit().remove(Prefs.REF_ENTER).apply();
-            State.setEnter(false);
-            State.log("Enter sample deleted");
-            toast("Enter sample deleted. Save a new one in Set positions.");
-        });
-        TextView delR = chip("Delete Revive sample", BTN, v -> {
-            sp.edit().remove(Prefs.REF_REVIVE).apply();
-            State.log("Revive sample deleted");
-            toast("Revive sample deleted.");
-        });
-        delE.setTextSize(13);
-        delR.setTextSize(13);
-        refBtns.addView(delE, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        LinearLayout.LayoutParams dr = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        dr.leftMargin = dp(6);
-        refBtns.addView(delR, dr);
-
         logSection = section(list, "Log", "", true);
         text(logSection.body, "What the app did, with exact times. If something is slow or goes wrong, copy it and send it along.",
                 12, SUB, false);
@@ -320,16 +301,17 @@ public class MainActivity extends Activity {
                 { "First time", "1. Finish the setup above, tap \"Show the panel over the game\" and open Roblox.\n"
                         + "2. On the panel tap Set positions. Drag H to your bunker skill, J to the joystick and J\u2192 to the "
                         + "direction you want to walk.\n"
-                        + "3. Put the yellow box around the Enter Bunker button. While the button is showing, tap Save Enter. "
-                        + "When you die and Revive is showing, tap Save Revive.\n"
+                        + "3. Drag E onto the Enter Bunker button: its little window on plain green, not on a letter, and where "
+                        + "Revive never shows up. Tap Pick color while Enter Bunker is showing.\n"
                         + "4. Tap Done, then turn on Hold, Walk and Enter." },
+                { "Enter and Revive", "Enter only knows the color under E. If Revive (or anything else with that color) also "
+                        + "covers that spot, it gets tapped too. So look once when you die: E must not be on Revive." },
                 { "Panel", "Tap a card to turn it on or off. Green is running, orange is on but can't work right now, grey is "
                         + "off. \u2014 shrinks the panel to a small bar, the round \u2304 button opens it again, \u283F drags "
                         + "it, and \u2715 stops everything." },
                 { "Touching the screen yourself", "Android drops the app's fingers when you touch the screen. Hold and Walk press "
                         + "again after half a second, so keep your hands off while it matters." },
-                { "Privacy", "The screen capture is only used to look for the button inside the yellow box. Nothing is saved as a "
-                        + "picture or sent anywhere." },
+                { "Privacy", "The screen capture is only used to look at the color under E. No picture is saved or sent anywhere." },
         };
         for (int i = 0; i < tips.length; i++) {
             text(help.body, tips[i][0], 13, TXT, true).setPadding(0, i == 0 ? 0 : dp(12), 0, dp(2));
@@ -361,9 +343,9 @@ public class MainActivity extends Activity {
         super.onPause();
     }
 
-    /** The picture of the box is only made while someone can see it. */
+    /** The picture of the spot is only made while someone can see it. */
     private void updatePreviewWanted() {
-        State.previewWanted = resumed && boxSection != null && boxSection.open;
+        State.previewWanted = resumed && spotSection != null && spotSection.open;
     }
 
     // ------------------------------------------------------------------ actions
@@ -440,9 +422,9 @@ public class MainActivity extends Activity {
         setStatus(1, Status.walk(sp));
         setStatus(2, Status.enter(sp));
         setStatus(3, Status.tap(sp));
-        boolean boxSet = sp.getInt(Prefs.BOX_W, 0) >= 10;
-        setIf(captureLine, "Screen capture " + (State.capturing ? "on" : "off")
-                + " \u00B7 Yellow box " + (boxSet ? "set" : "not set"));
+        boolean placed = Prefs.enterSpot(sp) != null;
+        int color = Prefs.enterColor(sp);
+        setIf(captureLine, "Screen capture " + (State.capturing ? "on" : "off"));
 
         // ---- setup
         int a = a11yState();
@@ -468,13 +450,16 @@ public class MainActivity extends Activity {
         stepNotif.setTextColor(n ? GREEN_T : ORANGE_T);
         notifBtn.setVisibility(n ? View.GONE : View.VISIBLE);
 
-        // ---- button samples
-        boolean hasE = Prefs.hasRef(sp, Prefs.REF_ENTER);
-        boolean hasR = Prefs.hasRef(sp, Prefs.REF_REVIVE);
-        setIf(refLine, hasE
-                ? "\u2713 Enter sample saved  \u00B7  " + (hasR ? "\u2713 Revive sample saved" : "No Revive sample yet (recommended)")
-                : "\u2717 No Enter sample yet, so Enter can't work. On the panel: Set positions > Save Enter");
-        refLine.setTextColor(hasE ? (hasR ? GREEN_T : SEC) : ORANGE_T);
+        // ---- E and its color
+        setIf(spotLine, !placed ? "\u2717 E isn't placed yet. On the panel: Set positions, then drag E onto Enter Bunker"
+                : color < 0 ? "\u2717 No color yet, so Enter can't work. On the panel: Set positions > Pick color"
+                : "\u2713 Taps when E shows this color");
+        spotLine.setTextColor(placed && color >= 0 ? GREEN_T : ORANGE_T);
+        if (color != shownColor) {
+            shownColor = color;
+            swatch.setVisibility(color < 0 ? View.GONE : View.VISIBLE);
+            if (color >= 0) swatch.setBackground(rounded(0xFF000000 | color, 4, 0xFFFFFFFF));
+        }
 
         // ---- numbers and choices that may have been changed in the panel
         for (Object[] s : steppers) {
@@ -491,31 +476,21 @@ public class MainActivity extends Activity {
         styleSegment(segOne, !all);
         styleSegment(segAll, all);
 
-        // ---- what the yellow box sees
-        String boxSub;
+        // ---- what E sees
+        String seen;
         if (!State.enterOn || !State.capturing) {
-            boxSub = "Turn on Enter to see it";
-            setIf(boxInfo, "Turn on Enter to see what is in the box.");
+            seen = "Turn on Enter to see it";
+            setIf(spotInfo, "Turn on Enter to see what is under E.");
         } else {
-            int min = sp.getInt(Prefs.GREEN_PCT, Prefs.D_GREEN_PCT);
-            String verdict;
-            if (State.isEnter) verdict = "This is Enter Bunker, it gets tapped";
-            else if (State.matchEnter >= 0) verdict = "A different green button, not tapped";
-            else if (State.inside) verdict = "Red Exit button: you are inside";
-            else verdict = "No button";
-            String match = State.matchEnter < 0 ? "" : "\nLooks like Enter: " + State.matchEnter + "% (needs "
-                    + sp.getInt(Prefs.MIN_MATCH, Prefs.D_MIN_MATCH) + "%)"
-                    + (State.matchRevive >= 0 ? "  \u00B7  like Revive: " + State.matchRevive + "%" : "");
-            setIf(boxInfo, "Green " + State.greenPct + "% (needs " + min + "%)  \u00B7  Red " + State.redPct
-                    + "%" + match + "\n\u2192 " + verdict);
-            boxSub = verdict;
+            seen = State.spotPct >= CaptureService.NEED_PCT ? "Your color is there" : "Your color isn't there";
+            setIf(spotInfo, State.spotPct + "% of the spot has your color (needs " + CaptureService.NEED_PCT + "%)\n\u2192 " + seen);
         }
-        setIf(boxSection.sub, boxSub);
-        if (boxSection.open) {
-            Bitmap bm = State.boxPreview;
+        setIf(spotSection.sub, seen);
+        if (spotSection.open) {
+            Bitmap bm = State.spotPreview;
             if (bm != null && bm != shownBitmap) {
                 shownBitmap = bm;
-                boxImage.setImageBitmap(bm);
+                spotImage.setImageBitmap(bm);
             }
         }
 

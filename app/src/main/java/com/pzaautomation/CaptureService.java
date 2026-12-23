@@ -29,17 +29,16 @@ import android.widget.Toast;
 
 import java.nio.ByteBuffer;
 import java.util.Arrays;
+import java.util.Locale;
 
 /**
- * Watches the yellow box through a small screen capture and has Enter Bunker tapped.
+ * Watches one small spot of the screen (under the marker E, on the Enter Bunker button) through a small screen capture
+ * and has it tapped when it shows the picked colour. It knows nothing about text, Revive or Exit: E has to be on a part of
+ * the button that Revive never covers.
  *
- * It doesn't read text. A button is recognised by its BRIGHT GREEN colour (dull green zombies don't count), then the
- * pattern of the text inside is compared with the samples the user saved, so Revive isn't mistaken for Enter.
- * Red in the box = the Exit Bunker button = inside.
- *
- * Enter shows up      -> tap at once.
- * Still the same one  -> tap again after "Retry after".
- * Red, then Enter     -> the old bunker broke and this is a new one: tap at once, no waiting.
+ * The colour shows up -> tap ONCE, at once.
+ * The colour is gone  -> (it turned into Exit, or the bunker broke) ready for the next one.
+ * It doesn't go away  -> the tap probably missed: tap again after "Retry after".
  */
 public class CaptureService extends Service {
 
@@ -49,12 +48,31 @@ public class CaptureService extends Service {
     private static final String CHANNEL = "capture";
     /** Longest side of the capture. Colours need no detail, and small is light. */
     private static final int MAX_SIDE = 640;
-    /** An Enter tap that was CUT OFF (usually by your own moving finger) is repeated after this, not after "Retry after". */
-    private static final int CUT_RETRY_MS = 100;
-    /** Tap the same button again only after this many NEW pictures that still show it. */
-    private static final int FRESH_FRAMES = 2;
-    /** This many pictures in a row with the red Exit button prove that the last tap got you inside. */
-    private static final int EXIT_FRAMES = 2;
+    /**
+     * An Enter tap that was CUT OFF by your own finger is repeated after this. Not sooner: you may have tapped Enter
+     * yourself, and then a second tap would land on Exit.
+     */
+    private static final int CUT_RETRY_MS = 400;
+    /** Tap again only after this many NEW pictures that still show the colour. */
+    private static final int FRESH_PICTURES = 2;
+    /** This much of the spot must have the picked colour (percent). */
+    static final int NEED_PCT = 60;
+    /** How far red, green and blue may each be from the picked colour. Grass and trees are farther away than this. */
+    private static final int NEAR = 40;
+    /**
+     * The colour is gone when this many pictures in a row don't show it, for at least this long. The button moves and
+     * darkens for a moment when it is pressed; taking that for "gone" would tap Exit.
+     */
+    private static final int GONE_PICTURES = 2, GONE_MS = 100;
+    /**
+     * Pictures from this soon after a tap can't mean "gone": the game needs longer than this to let you in, so it is the
+     * pressed button moving, or an effect in front of it.
+     */
+    private static final int AFTER_TAP_MS = 200;
+    /** After this many taps in a row without one picture that doesn't show the colour, E is probably not on the button. */
+    private static final int STUCK_TAPS = 5, STUCK_RETRY_MS = 2000;
+    /** Size of the spot (dp). The marker E has a window of about this size. */
+    static final int SPOT_DP = 10;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private MediaProjection projection;
@@ -63,6 +81,9 @@ public class CaptureService extends Service {
     private Thread engine;
     private volatile boolean alive = false;
     private int realW, realH, capW, capH, dpi;
+    /** The spot in the capture reaches this far from its middle (pixels). */
+    private int spotHalf = 3;
+    private long captureSince = 0;
     private boolean paused = false;
     /** The screen may have been rotated: checked when this is set, and every 2 seconds anyway. */
     private volatile boolean sizeDirty = false;
@@ -136,6 +157,7 @@ public class CaptureService extends Service {
             return START_NOT_STICKY;
         }
         alive = true;
+        captureSince = State.now();
         State.capturing = true;
         State.log("Screen capture on");
         engine = new Thread(this::engineLoop, "enter-bunker");
@@ -175,7 +197,6 @@ public class CaptureService extends Service {
         boolean enter = State.enterOn;
         alive = false;
         State.capturing = false;
-        State.inside = false;
         State.setEnter(false);
         if (was) {
             State.log("Screen capture off");
@@ -215,6 +236,7 @@ public class CaptureService extends Service {
         float s = Math.min(1f, (float) MAX_SIDE / Math.max(realW, realH));
         capW = Math.max(2, (Math.round(realW * s) / 2) * 2);
         capH = Math.max(2, (Math.round(realH * s) / 2) * 2);
+        spotHalf = Math.max(2, Math.round((SPOT_DP * getResources().getDisplayMetrics().density * s - 1) / 2));
         dpi = Math.max(80, Math.round(getResources().getDisplayMetrics().densityDpi * s));
     }
 
@@ -277,10 +299,10 @@ public class CaptureService extends Service {
     /** Settings as the engine needs them for every picture. Read again only after something changed. */
     private static final class Cfg {
         int version;
-        int checkMs, minPct, minMatch, retryMs, tapMs;
+        int checkMs, retryMs, tapMs, color;
         boolean flip;
-        byte[] refEnter, refRevive;
-        int boxX, boxY, boxW, boxH, boxSW, boxSH;
+        int[] spot; // {x, y} on the screen, null = not placed
+        int spotSW, spotSH;
     }
 
     private Cfg cfg;
@@ -293,199 +315,172 @@ public class CaptureService extends Service {
         c = new Cfg();
         c.version = v;
         c.checkMs = Math.max(16, sp.getInt(Prefs.CHECK_MS, Prefs.D_CHECK_MS));
-        c.minPct = Math.max(1, sp.getInt(Prefs.GREEN_PCT, Prefs.D_GREEN_PCT));
-        c.minMatch = sp.getInt(Prefs.MIN_MATCH, Prefs.D_MIN_MATCH);
-        c.retryMs = Math.max(50, sp.getInt(Prefs.RETRY_MS, Prefs.D_RETRY_MS));
+        c.retryMs = Math.max(CUT_RETRY_MS, sp.getInt(Prefs.RETRY_MS, Prefs.D_RETRY_MS));
         c.tapMs = Math.max(1, sp.getInt(Prefs.TAP_MS, Prefs.D_TAP_MS));
+        c.color = Prefs.enterColor(sp);
         c.flip = sp.getBoolean(Prefs.FLIP, false);
-        c.refEnter = Prefs.decode(sp.getString(Prefs.REF_ENTER, null));
-        c.refRevive = Prefs.decode(sp.getString(Prefs.REF_REVIVE, null));
-        c.boxX = sp.getInt(Prefs.BOX_X, 0);
-        c.boxY = sp.getInt(Prefs.BOX_Y, 0);
-        c.boxW = sp.getInt(Prefs.BOX_W, 0);
-        c.boxH = sp.getInt(Prefs.BOX_H, 0);
-        c.boxSW = sp.getInt(Prefs.BOX_SW, -1);
-        c.boxSH = sp.getInt(Prefs.BOX_SH, -1);
+        c.spot = Prefs.enterSpot(sp);
+        c.spotSW = sp.getInt(Prefs.ENTER_SW, -1);
+        c.spotSH = sp.getInt(Prefs.ENTER_SH, -1);
         cfg = c;
         return c;
     }
 
-    // ------------------------------------------------------------------ what the yellow box shows
+    // ------------------------------------------------------------------ the spot under E
 
-    private final Rect boxRect = new Rect(); // reused (engine thread only)
+    private final Rect spotRect = new Rect(); // reused (engine thread only)
 
-    /** The yellow box inside the capture, or null when it isn't set for this screen size and direction. */
-    private Rect boxInCapture(Cfg c) {
-        if (c.boxW < 10 || c.boxH < 10 || c.boxSW != realW || c.boxSH != realH) return null;
-        float sx = (float) capW / realW, sy = (float) capH / realH;
-        Rect r = boxRect;
-        r.set(Math.round(c.boxX * sx), Math.round(c.boxY * sy),
-                Math.round((c.boxX + c.boxW) * sx), Math.round((c.boxY + c.boxH) * sy));
-        if (!r.intersect(0, 0, capW, capH) || r.width() < 4 || r.height() < 4) return null;
-        return r;
+    /** The spot in the capture, or null when E isn't placed for this screen size and direction. */
+    private Rect spotInCapture(Cfg c) {
+        if (c.spot == null || c.spotSW != realW || c.spotSH != realH) return null;
+        int x = Math.round((c.spot[0] + 0.5f) * capW / realW - 0.5f), y = Math.round((c.spot[1] + 0.5f) * capH / realH - 0.5f);
+        Rect r = spotRect;
+        r.set(x - spotHalf, y - spotHalf, x + spotHalf + 1, y + spotHalf + 1);
+        return r.intersect(0, 0, capW, capH) ? r : null;
     }
 
-    // buffers, reused for every picture
-    /** Real colours of the box, only filled when a preview picture is made. */
-    private int[] pxBuf = new int[0];
-    /** 1 = button green. */
-    private byte[] greenMask = new byte[0];
-    private byte[] rowBuf = new byte[0];
-    private int[] colCnt = new int[0], rowCnt = new int[0];
-    private final int[] cellTot = new int[Prefs.GRID_W * Prefs.GRID_H], cellNon = new int[Prefs.GRID_W * Prefs.GRID_H];
-    // result of the last look
-    private int greenPct, redPct;
-    private boolean featOk;                       // a green button was found and its pattern is in feat
-    private final byte[] feat = new byte[Prefs.GRID_W * Prefs.GRID_H];
-    private float tapCx, tapCy;                   // where to tap (capture coordinates)
+    /** The colours of one part of the picture (0xRRGGBB). in: the part. The result is reused. */
+    private int[] px = new int[0];
 
-    /** Read only the box from the picture: how much green / red, then the shape of the button and its pattern. */
-    private void scanBox(Image img, Rect c, boolean flip, boolean keepPx) {
-        int w = img.getWidth(), h = img.getHeight();
+    private int[] read(Image img, Rect in, boolean flip) {
+        int w = img.getWidth(), h = img.getHeight(), cw = in.width(), ch = in.height();
+        if (px.length < cw * ch) px = new int[cw * ch];
         Image.Plane pl = img.getPlanes()[0];
-        ByteBuffer buf = pl.getBuffer().duplicate();
+        ByteBuffer buf = pl.getBuffer();
         int rs = pl.getRowStride(), ps = pl.getPixelStride();
-        int cw = c.width(), ch = c.height();
-        if (keepPx && pxBuf.length < cw * ch) pxBuf = new int[cw * ch];
-        if (greenMask.length < cw * ch) greenMask = new byte[cw * ch];
-        if (rowBuf.length < cw * ps) rowBuf = new byte[cw * ps];
-        if (colCnt.length < cw) colCnt = new int[cw];
-        if (rowCnt.length < ch) rowCnt = new int[ch];
-        final byte[] row = rowBuf, mask = greenMask;
-        final int[] cols = colCnt;
-        Arrays.fill(cols, 0, cw, 0);
-        int rx0 = flip ? w - c.right : c.left;
-        int green = 0, red = 0;
-        for (int y = 0; y < ch; y++) {
-            int ry = flip ? h - 1 - (c.top + y) : c.top + y;
-            buf.position(ry * rs + rx0 * ps);
-            buf.get(row, 0, cw * ps);
-            int inRow = 0;
-            for (int k = 0, o = 0; k < cw; k++, o += ps) {
-                int r = row[o] & 0xFF, g = row[o + 1] & 0xFF, b = row[o + 2] & 0xFF;
-                int x = flip ? cw - 1 - k : k;
-                int i = y * cw + x;
-                if (keepPx) pxBuf[i] = 0xFF000000 | (r << 16) | (g << 8) | b;
-                if (g >= 140 && g - r >= 60 && g - b >= 60) { // bright button green, not dull zombie green
-                    mask[i] = 1;
-                    cols[x]++;
-                    inRow++;
-                } else {
-                    mask[i] = 0;
-                    if (r >= 170 && g <= 80 && b <= 80) red++; // red of the Exit Bunker button
-                }
-            }
-            rowCnt[y] = inRow;
-            green += inRow;
-        }
-        int total = Math.max(1, cw * ch);
-        greenPct = green * 100 / total;
-        redPct = red * 100 / total;
-        featOk = green > 0 && buttonPattern(c, cw, ch);
-    }
-
-    /**
-     * Find the edges of the green button (columns / rows with enough green, so loose green spots are ignored), then
-     * divide it into GRID_W x GRID_H cells: each holds how much of it is NOT green (the text). Because it follows the
-     * button's edges, the pattern stays the same when the yellow box is moved or resized.
-     */
-    private boolean buttonPattern(Rect c, int cw, int ch) {
-        int maxC = 0, maxR = 0;
-        for (int x = 0; x < cw; x++) maxC = Math.max(maxC, colCnt[x]);
-        for (int y = 0; y < ch; y++) maxR = Math.max(maxR, rowCnt[y]);
-        int tc = Math.max(1, maxC / 4), tr = Math.max(1, maxR / 4);
-        int x0 = 0, x1 = cw - 1, y0 = 0, y1 = ch - 1;
-        while (x0 < cw && colCnt[x0] < tc) x0++;
-        while (x1 > x0 && colCnt[x1] < tc) x1--;
-        while (y0 < ch && rowCnt[y0] < tr) y0++;
-        while (y1 > y0 && rowCnt[y1] < tr) y1--;
-        int bw = x1 - x0 + 1, bh = y1 - y0 + 1;
-        if (x0 >= cw || y0 >= ch || bw < 12 || bh < 5) return false;
-
-        final int GW = Prefs.GRID_W, GH = Prefs.GRID_H;
-        int[] tot = cellTot, non = cellNon;
-        Arrays.fill(tot, 0);
-        Arrays.fill(non, 0);
-        byte[] mask = greenMask;
-        for (int y = y0; y <= y1; y++) {
-            int row = (y - y0) * GH / bh * GW, base = y * cw;
-            for (int x = x0; x <= x1; x++) {
-                int cell = row + (x - x0) * GW / bw;
-                tot[cell]++;
-                if (mask[base + x] == 0) non[cell]++;
+        for (int y = 0, i = 0; y < ch; y++) {
+            int sy = in.top + y, row = (flip ? h - 1 - sy : sy) * rs;
+            for (int x = 0; x < cw; x++) {
+                int sx = in.left + x, o = row + (flip ? w - 1 - sx : sx) * ps;
+                px[i++] = (buf.get(o) & 0xFF) << 16 | (buf.get(o + 1) & 0xFF) << 8 | buf.get(o + 2) & 0xFF;
             }
         }
-        for (int i = 0; i < feat.length; i++) {
-            feat[i] = (byte) (tot[i] == 0 ? 0 : Math.min(255, non[i] * 255 / tot[i]));
-        }
-        // tap the left part, not the middle: the touch mark then doesn't cover the text
-        tapCx = c.left + x0 + bw * 0.15f;
-        tapCy = c.top + y0 + bh / 2f;
-        return true;
+        return px;
     }
 
-    // ------------------------------------------------------------------ saving a sample
+    static boolean near(int a, int b) {
+        return Math.abs((a >> 16) - (b >> 16)) <= NEAR && Math.abs((a >> 8 & 0xFF) - (b >> 8 & 0xFF)) <= NEAR
+                && Math.abs((a & 0xFF) - (b & 0xFF)) <= NEAR;
+    }
 
-    /** 1 = save the Enter sample, 2 = save the Revive sample. Done by the engine thread. */
-    public static volatile int sampleReq = 0;
-    /** A sample is being taken right now. */
-    public static volatile boolean sampleBusy = false;
+    /** How much of p[0..n) has this colour (percent). */
+    static int share(int[] p, int n, int color) {
+        int hit = 0;
+        for (int i = 0; i < n; i++) if (near(p[i], color)) hit++;
+        return n == 0 ? 0 : hit * 100 / n;
+    }
 
-    private void takeSample(int which) throws InterruptedException {
-        String name = which == 1 ? "Enter" : "Revive";
+    /** The middle colour of p[0..n): a bit of a white letter or an edge doesn't change it. */
+    static int middle(int[] p, int n) {
+        int out = 0;
+        int[] v = new int[n];
+        for (int shift = 16; shift >= 0; shift -= 8) {
+            for (int i = 0; i < n; i++) v[i] = p[i] >> shift & 0xFF;
+            Arrays.sort(v);
+            out |= v[n / 2] << shift;
+        }
+        return out;
+    }
+
+    static String hex(int color) { return String.format(Locale.US, "#%06X", color & 0xFFFFFF); }
+
+    /** The spot and what is around it, with a white line around the spot. */
+    private Bitmap preview(Image img, Rect spot, boolean flip) {
+        Rect r = new Rect(spot.left - 24, spot.top - 12, spot.right + 24, spot.bottom + 12);
+        if (!r.intersect(0, 0, img.getWidth(), img.getHeight())) return null;
+        int w = r.width(), h = r.height();
+        int[] p = Arrays.copyOf(read(img, r, flip), w * h);
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                int sx = r.left + x, sy = r.top + y;
+                boolean inX = sx >= spot.left - 1 && sx <= spot.right, inY = sy >= spot.top - 1 && sy <= spot.bottom;
+                boolean edge = inX && inY
+                        && (sx == spot.left - 1 || sx == spot.right || sy == spot.top - 1 || sy == spot.bottom);
+                p[y * w + x] = 0xFF000000 | (edge ? 0xFFFFFF : p[y * w + x]);
+            }
+        }
+        return Bitmap.createBitmap(p, w, h, Bitmap.Config.ARGB_8888);
+    }
+
+    // ------------------------------------------------------------------ Pick color
+
+    /** Pick the colour under E. Done by the engine thread. */
+    public static volatile boolean pickReq = false;
+    /** The colour is being picked right now. */
+    public static volatile boolean pickBusy = false;
+
+    private void pickColor() throws InterruptedException {
         Cfg c = cfg();
         setPaused(false);
         checkSize();
-        Rect box = boxInCapture(c);
-        if (box == null) {
-            toast("Place the yellow box first (Set positions).");
+        Rect spot = spotInCapture(c);
+        if (spot == null) {
+            toast("E isn't placed for this screen direction. Drag it onto the Enter Bunker button, then pick again.");
             return;
         }
+        // screen capture just started: Android's question may still be fading out
+        long fading = captureSince + 1000 - State.now();
+        if (fading > 0) Thread.sleep(fading);
         Image old = acquire();
         if (old != null) old.close();
-        Image img = null;
-        long until = State.now() + 1500;
-        while (State.now() < until && (img = acquire()) == null) Thread.sleep(30);
-        if (img == null) {
-            toast("No new picture from the screen yet. Try again.");
+
+        // wait until the spot keeps the same colour for a moment, so it isn't picked while the button is still popping up
+        int color = -1, n = spot.width() * spot.height();
+        long since = 0, lastPicture = State.now(), until = State.now() + 3000;
+        boolean steady = false, mixed = false;
+        while (!steady && State.now() < until) {
+            Thread.sleep(30);
+            Image img = acquire();
+            long now = State.now();
+            if (img == null) {
+                steady = color >= 0 && now - lastPicture >= 300; // no new picture: nothing on the screen is moving
+                continue;
+            }
+            lastPicture = now;
+            int mid, same;
+            try {
+                int[] p = read(img, spot, c.flip);
+                mid = middle(p, n);
+                same = share(p, n, mid);
+            } finally {
+                img.close();
+            }
+            mixed = same < NEED_PCT;
+            if (mixed) {
+                color = -1;
+            } else if (color >= 0 && near(mid, color)) {
+                steady = now - since >= 200;
+            } else {
+                color = mid;
+                since = now;
+            }
+        }
+        if (!steady) {
+            toast(mixed ? "There is more than one color under E. Move it to plain green, not on a letter, and pick again."
+                    : color < 0 ? "No new picture from the screen yet. Try again."
+                    : "The color under E kept changing. Pick again while Enter Bunker is showing.");
             return;
         }
-        try {
-            scanBox(img, box, c.flip, false);
-        } finally {
-            img.close();
-        }
-        if (greenPct < c.minPct || !featOk) {
-            toast("No green button found in the yellow box (" + greenPct + "% green). Save while the " + name
-                    + " button is showing inside the box.");
-            return;
-        }
-        int sim = Prefs.similarity(feat, which == 1 ? c.refRevive : c.refEnter);
-        Prefs.get(this).edit().putString(which == 1 ? Prefs.REF_ENTER : Prefs.REF_REVIVE, Prefs.encode(feat)).apply();
-        String other = which == 1 ? "Revive" : "Enter";
-        String msg = name + " sample saved.";
-        if (sim >= 90) {
-            msg += " But it looks almost the same as your " + other + " sample (" + sim
-                    + "%). One of them was probably saved from the wrong button: save it again.";
-        } else if (sim >= 0) {
-            msg += " It looks different from your " + other + " sample, as it should (" + sim + "% alike).";
-        }
-        State.log(name + " sample saved");
-        toast(msg);
+        Prefs.get(this).edit().putInt(Prefs.ENTER_COLOR, color).apply();
+        State.log("Color picked: " + hex(color));
+        int red = color >> 16, green = color >> 8 & 0xFF, blue = color & 0xFF;
+        toast(green >= 140 && green - red >= 60 && green - blue >= 60
+                ? "Color saved. Enter taps when it sees this color under E."
+                : "Color saved, but it isn't bright green. If Enter Bunker wasn't showing under E, pick again.");
     }
 
     // ------------------------------------------------------------------ the engine
 
     private void engineLoop() {
-        boolean visible = false;          // the last picture shows Enter Bunker
-        boolean tapped = false;           // this same button was tapped already
-        boolean otherLogged = false;
+        boolean color = false;            // the last picture shows the colour
+        boolean armed = true;             // the next time the colour shows up, it is tapped
         boolean lastTapCut = false;       // the last tap was cut off, so it may be repeated quickly
-        boolean newBunker = true;         // no waiting: nothing tapped yet, or the red Exit button was seen since
-        int redInRow = 0, freshSinceTap = 0;
-        long lastTapAt = 0, lastPreview = 0;
-        // for the log: when this bunker's button was first and last seen, taps on it, pictures per second, picture age
-        long seenAt = 0, lastSeenAt = 0, frameAt = 0, fpsFrom = State.now();
+        int fresh = 0;                    // new pictures since the last tap that still show the colour
+        int gone = 0, goneColor = 0;      // pictures in a row without it, and what was there instead
+        int useless = 0;                  // taps in a row after which the colour never went away, not even for a moment
+        long goneAt = 0, tapAt = 0, lastPreview = 0;
+        // for the log: when the colour showed up, taps on it, pictures per second, picture age
+        long seenAt = 0, fpsFrom = State.now();
         int taps = 0, cuts = 0, fpsCount = 0, fps = 0, lagMs = -1;
 
         while (alive) {
@@ -494,42 +489,38 @@ public class CaptureService extends Service {
             Cfg c = cfg();
             boolean watching = false;
             try {
-                int req = sampleReq;
-                if (req != 0) {
-                    sampleBusy = true; // set before sampleReq is cleared, so it never looks finished too early
-                    sampleReq = 0;
+                if (pickReq) {
+                    pickBusy = true; // set before pickReq is cleared, so it never looks finished too early
+                    pickReq = false;
                     try {
-                        takeSample(req);
+                        pickColor();
                     } finally {
-                        sampleBusy = false;
+                        pickBusy = false;
                     }
                     continue;
                 }
                 if (!State.enterOn) {
                     setPaused(true);
-                    State.inside = false;
-                    State.isEnter = false;
-                    visible = tapped = false;
-                    newBunker = true;
-                    seenAt = 0;
-                    taps = cuts = redInRow = 0;
-                    State.idle(gen, 5000); // until Enter is turned on or a sample is wanted
+                    color = false;
+                    armed = true;
+                    gone = taps = cuts = useless = 0;
+                    State.spotPct = 0;
+                    State.idle(gen, 5000); // until Enter is turned on or a colour is wanted
                     continue;
                 }
                 setPaused(false);
                 checkSize();
-                Rect box = boxInCapture(c);
-                if (box == null || c.refEnter == null) {
-                    State.enterPhase = box == null ? State.E_NO_BOX : State.E_NO_SAMPLE;
+                Rect spot = spotInCapture(c);
+                if (spot == null || c.color < 0) {
+                    State.enterPhase = spot == null ? State.E_NO_SPOT : State.E_NO_COLOR;
                     State.idle(gen, 300);
                     continue;
                 }
 
                 watching = true;
                 Image img = acquire();
+                long now = State.now();
                 if (img != null) {
-                    long now = State.now();
-                    frameAt = now;
                     long ts = img.getTimestamp();
                     long lag = ts > 0 ? (System.nanoTime() - ts) / 1_000_000L : -1;
                     lagMs = lag >= 0 && lag < 5000 ? (int) lag : -1;
@@ -539,98 +530,78 @@ public class CaptureService extends Service {
                         fpsCount = 0;
                         fpsFrom = now;
                     }
-                    boolean preview = State.previewWanted && now - lastPreview > 1000;
+                    long takenAt = now - Math.max(0, lagMs);
                     try {
-                        scanBox(img, box, c.flip, preview);
+                        int n = spot.width() * spot.height();
+                        int[] p = read(img, spot, c.flip);
+                        int pct = share(p, n, c.color);
+                        State.spotPct = pct;
+                        color = pct >= NEED_PCT;
+                        if (color) {
+                            gone = 0;
+                            if (!armed && takenAt > tapAt) fresh++;
+                        } else if (!armed && takenAt > tapAt + AFTER_TAP_MS) {
+                            if (gone++ == 0) goneAt = now;
+                            useless = 0;
+                            goneColor = middle(p, n);
+                        }
+                        if (State.previewWanted && now - lastPreview > 1000) {
+                            lastPreview = now;
+                            State.spotPreview = preview(img, spot, c.flip);
+                        }
                     } finally {
                         img.close();
                     }
-                    boolean green = greenPct >= c.minPct && featOk;
-                    int mE = green ? Prefs.similarity(feat, c.refEnter) : -1;
-                    int mR = green && c.refRevive != null ? Prefs.similarity(feat, c.refRevive) : -1;
-                    // Enter Bunker = enough like the Enter sample, and more like it than like the Revive sample
-                    visible = green && mE >= c.minMatch && mE > mR;
-                    boolean inside = greenPct < c.minPct && redPct >= c.minPct;
-                    State.greenPct = greenPct;
-                    State.redPct = redPct;
-                    State.matchEnter = mE;
-                    State.matchRevive = mR;
-                    State.isEnter = visible;
-                    State.inside = inside;
-                    redInRow = inside ? redInRow + 1 : 0;
-                    if (redInRow >= EXIT_FRAMES) newBunker = true;
-                    if (visible && tapped) freshSinceTap++;
-                    if (green && !visible) {
-                        if (!otherLogged) State.log("Green button that isn't Enter, skipped (" + mE + "% match)");
-                        otherLogged = true;
-                    } else if (!green) {
-                        otherLogged = false;
-                    }
-                    if (!visible) State.enterPhase = green ? State.E_OTHER : inside ? State.E_INSIDE : State.E_LOOKING;
-                    if (preview) {
-                        lastPreview = now;
-                        int cw = box.width(), ch = box.height();
-                        State.boxPreview = Bitmap.createBitmap(pxBuf, 0, cw, cw, ch, Bitmap.Config.ARGB_8888);
-                    }
                 }
 
-                if (!visible) {
-                    tapped = false;
-                    freshSinceTap = 0;
-                    // The button also disappears for a moment while it is pressed (darker), so this bunker is only
-                    // finished when the red Exit button shows, or when nothing came back for a while.
-                    boolean gotIn = redInRow >= EXIT_FRAMES;
-                    if (seenAt != 0 && (gotIn || State.now() - lastSeenAt > 1500)) {
-                        if (taps + cuts > 0) {
-                            State.log((gotIn ? "Inside the bunker +" + (frameAt - seenAt) + " ms after Enter showed"
-                                    : "Enter disappeared, but no Exit button showed") + " \u00B7 " + taps
-                                    + (taps == 1 ? " tap" : " taps") + (cuts > 0 ? ", " + cuts + " cut off" : ""));
-                        }
-                        seenAt = 0;
+                if (!color) {
+                    // (a screen that stands still sends no new pictures, so one is enough after a while)
+                    if (!armed && gone > 0 && now - goneAt >= (gone >= GONE_PICTURES ? GONE_MS : 250)) {
+                        State.log("Color gone +" + (goneAt - seenAt) + " ms after it showed \u00B7 now " + hex(goneColor)
+                                + " \u00B7 " + taps + (taps == 1 ? " tap" : " taps") + (cuts > 0 ? ", " + cuts + " cut off" : ""));
+                        armed = true;
+                        lastTapCut = false;
                         taps = cuts = 0;
                     }
+                    if (armed) State.enterPhase = State.E_LOOKING;
                 } else {
-                    if (seenAt == 0) seenAt = frameAt;
-                    lastSeenAt = frameAt;
-                    // Roblox darkens a pressed button and shows it green again before it turns into Exit, so tapping the
-                    // SAME bunker again too soon would hit Exit. Hence the wait, unless this is a new bunker.
-                    int wait = lastTapCut ? Math.min(c.retryMs, CUT_RETRY_MS) : c.retryMs;
-                    boolean ready = newBunker || State.now() - lastTapAt >= wait;
-                    if (ready && (!tapped || freshSinceTap >= FRESH_FRAMES)) {
-                        int x = Math.round(tapCx * realW / capW), y = Math.round(tapCy * realH / capH);
+                    boolean stuck = useless >= STUCK_TAPS;
+                    long wait = lastTapCut ? Math.min(c.retryMs, CUT_RETRY_MS) : stuck ? Math.max(c.retryMs, STUCK_RETRY_MS) : c.retryMs;
+                    if (armed || (now - tapAt >= wait && fresh >= FRESH_PICTURES)) {
+                        boolean first = armed;
+                        if (first) seenAt = now;
                         TapService service = TapService.instance;
-                        TouchEngine.EnterTap t = service == null ? null : service.touch.tapEnter(x, y, c.tapMs);
-                        boolean ok = t != null && t.ok, first = taps + cuts == 0;
+                        TouchEngine.EnterTap t = service == null ? null : service.touch.tapEnter(c.spot[0], c.spot[1], c.tapMs);
+                        boolean ok = t != null && t.ok;
                         if (ok) {
                             taps++;
+                            useless++;
                             State.enterTaps++;
                         } else {
                             cuts++;
                         }
-                        String line = first ? "Enter seen (" + State.matchEnter + "% match)" : "Enter still there, tapped again";
+                        String line = first ? "Color seen (" + State.spotPct + "%)" : "Color still there, tapped again";
                         if (t != null && t.sentAt > 0) {
                             line += " \u00B7 tap sent +" + (t.sentAt - seenAt) + " ms, done +" + (t.doneAt - seenAt) + " ms";
                         }
                         if (!ok) line += " (cut off)";
                         if (first && lagMs >= 0) line += " \u00B7 picture " + lagMs + " ms old";
                         if (first && fps > 0) line += " \u00B7 " + fps + " fps";
-                        State.log(line);
+                        if (!stuck) State.log(line);
+                        if (ok && useless == STUCK_TAPS) {
+                            State.log("The color never goes away: E is probably not on the button, or the wrong color was picked");
+                        }
+                        armed = false;
                         lastTapCut = !ok;
-                        tapped = true;
-                        newBunker = false;
-                        redInRow = 0;
-                        lastTapAt = State.now();
-                        freshSinceTap = 0;
-                        State.enterPhase = State.E_TAPPED;
-                    } else if (tapped && !ready) {
-                        State.enterPhase = State.E_RETRY;
+                        fresh = gone = 0;
+                        tapAt = State.now();
+                        State.enterPhase = useless >= STUCK_TAPS ? State.E_STUCK : State.E_TAPPED;
                     }
                 }
             } catch (InterruptedException e) {
                 break;
             } catch (Throwable e) {
-                CrashLog.note(this, "watch box", e);
-                if (e instanceof OutOfMemoryError) pxBuf = new int[0];
+                CrashLog.note(this, "watch spot", e);
                 try { Thread.sleep(500); } catch (InterruptedException ie) { break; }
             }
             if (!watching) continue;

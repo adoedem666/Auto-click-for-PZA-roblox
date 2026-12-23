@@ -28,22 +28,16 @@ public final class State {
     public static volatile int tapCount = 0;
 
     // ------------------------------------------------------------------ Enter
-    public static final int E_LOOKING = 0, E_NO_BOX = 1, E_NO_SAMPLE = 2, E_TAPPED = 3, E_RETRY = 4, E_INSIDE = 5, E_OTHER = 6;
+    public static final int E_LOOKING = 0, E_NO_SPOT = 1, E_NO_COLOR = 2, E_TAPPED = 3, E_STUCK = 4;
     public static volatile int enterPhase = E_LOOKING;
     public static volatile int enterTaps = 0;
     /** Screen capture is running. */
     public static volatile boolean capturing = false;
-    /** The red Exit Bunker button is in the yellow box, so you are inside. */
-    public static volatile boolean inside = false;
-    /** How much of the yellow box is button green / button red (percent). */
-    public static volatile int greenPct = 0, redPct = 0;
-    /** How much the green button looks like the saved samples (percent, -1 = no button or no sample). */
-    public static volatile int matchEnter = -1, matchRevive = -1;
-    /** The button in the box counts as Enter Bunker. */
-    public static volatile boolean isEnter = false;
+    /** How much of the spot under E has the picked colour (percent). */
+    public static volatile int spotPct = 0;
 
-    /** Latest picture of the yellow box, only made while someone looks at it. */
-    public static volatile Bitmap boxPreview = null;
+    /** Latest picture of the spot and what is around it, only made while someone looks at it. */
+    public static volatile Bitmap spotPreview = null;
     public static volatile boolean previewWanted = false;
 
     public static void setHold(boolean on) {

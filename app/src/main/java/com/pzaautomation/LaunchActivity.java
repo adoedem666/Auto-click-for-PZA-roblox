@@ -14,7 +14,7 @@ import android.widget.Toast;
 public class LaunchActivity extends Activity {
 
     public static final String EXTRA_START_ENTER = "start_enter";
-    /** Only start screen capture (to save a button sample), without turning Enter on. */
+    /** Only start screen capture (to pick the color), without turning Enter on. */
     public static final String EXTRA_CAPTURE = "capture";
     private static final int REQ = 2001;
 
@@ -64,7 +64,7 @@ public class LaunchActivity extends Activity {
                 startForegroundService(i);
                 if (startEnter()) State.setEnter(true);
             } else {
-                CaptureService.sampleReq = 0;
+                CaptureService.pickReq = false;
                 Toast.makeText(this, "Screen capture was not allowed. Enter needs it to see the button.",
                         Toast.LENGTH_LONG).show();
             }

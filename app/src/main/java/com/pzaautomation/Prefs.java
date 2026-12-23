@@ -42,10 +42,27 @@ public final class Prefs {
 
     /** One-time changes after an update. */
     private static void migrate(SharedPreferences sp) {
-        if (sp.getInt(SCHEMA, 0) >= 14) return;
+        int from = sp.getInt(SCHEMA, 0);
+        if (from >= 16) return;
+        SharedPreferences.Editor e = sp.edit().putInt(SCHEMA, 16);
         // Up to 1.13 the app turned Long press mode on by itself after Android "cut" the hold 3 times. Those cuts came
         // from a bug in the app (fixed in 1.14), so go back to the normal mode once.
-        sp.edit().putInt(SCHEMA, 14).putBoolean(LONG_MODE, false).apply();
+        if (from < 14) e.putBoolean(LONG_MODE, false);
+        // Up to 1.15 Enter compared the text in a yellow box with saved samples. Now it watches the colour of one spot (E).
+        // Start E on the left part of the old box, which was around the button.
+        int w = sp.getInt("box_w", 0), h = sp.getInt("box_h", 0);
+        if (w >= 10 && h >= 10 && !sp.contains(pk(ENTER, "x", 0))) {
+            e.putInt(pk(ENTER, "x", 0), sp.getInt("box_x", 0) + w / 4)
+                    .putInt(pk(ENTER, "y", 0), sp.getInt("box_y", 0) + h / 2)
+                    .putInt(ENTER_SW, sp.getInt("box_sw", -1))
+                    .putInt(ENTER_SH, sp.getInt("box_sh", -1));
+        }
+        for (String old : new String[] { "box_x", "box_y", "box_w", "box_h", "box_mx", "box_my", "box_sw", "box_sh",
+                "ref_enter", "ref_revive", "min_match", "green_pct", "hold_inside" }) {
+            e.remove(old);
+        }
+        e.remove(RETRY_MS); // it means something else now: starts at 0.6 s again
+        e.apply();
     }
 
     // ------------------------------------------------------------------ Enter
@@ -54,89 +71,37 @@ public final class Prefs {
     public static final int D_TAP_MS = 120;
     public static final int[] TAP_STEPS = { 30, 50, 80, 100, 120, 150, 200, 250, 300, 400, 500 };
 
-    /** Same button still there after a tap: tap again after this (ms). A new bunker doesn't wait for it. */
+    /** The colour is still there after a tap, so the tap probably missed: tap again after this (ms). */
     public static final String RETRY_MS = "retry_ms";
-    public static final int D_RETRY_MS = 1000;
-    public static final int[] RETRY_STEPS = { 100, 150, 200, 250, 300, 400, 500, 750, 1000, 1500, 2000 };
+    public static final int D_RETRY_MS = 600;
+    /** Not shorter than 400: after a good tap the button can stay green for almost that long before it turns into Exit. */
+    public static final int[] RETRY_STEPS = { 400, 500, 600, 750, 1000, 1500, 2000 };
 
-    /** Shortest time between two looks at the yellow box (ms). It is looked at when the screen shows a new picture. */
+    /** Shortest time between two looks at the spot (ms). It is looked at when the screen shows a new picture. */
     public static final String CHECK_MS = "check_ms";
     public static final int D_CHECK_MS = 30;
     public static final int[] CHECK_STEPS = { 20, 30, 50, 80, 100, 150, 200, 300 };
 
-    /** How much of the yellow box must be bright green to count as a button (percent). */
-    public static final String GREEN_PCT = "green_pct";
-    public static final int D_GREEN_PCT = 10;
-    public static final int[] GREEN_STEPS = { 3, 5, 8, 10, 15, 20, 30, 40 };
+    /** E: the spot on the Enter Bunker button that is watched and tapped. Saved like the other markers, see pk(). */
+    public static final String ENTER = "enter";
+    /** The screen size E was placed on: it only counts for that size and direction. */
+    public static final String ENTER_SW = "enter_sw", ENTER_SH = "enter_sh";
+    /** The colour that means "Enter Bunker is showing" (0xRRGGBB), picked from the screen. */
+    public static final String ENTER_COLOR = "enter_color";
 
-    // ------------------------------------------------------------------ button samples (Enter vs Revive)
-    /** Pattern of the text inside the green button, saved from the screen (a pattern, not a photo or text). */
-    public static final String REF_ENTER = "ref_enter", REF_REVIVE = "ref_revive";
-    /** How much a button must look like the Enter sample to be tapped (percent). */
-    public static final String MIN_MATCH = "min_match";
-    public static final int D_MIN_MATCH = 75;
-    public static final int[] MATCH_STEPS = { 50, 60, 65, 70, 75, 80, 85, 90, 95 };
-    /** The button is divided into this many small cells. */
-    public static final int GRID_W = 24, GRID_H = 8;
-
-    public static String encode(byte[] f) {
-        StringBuilder sb = new StringBuilder(f.length * 2);
-        for (byte b : f) {
-            int v = b & 0xFF;
-            sb.append(Character.forDigit(v >> 4, 16)).append(Character.forDigit(v & 15, 16));
-        }
-        return sb.toString();
+    /** Where E is (screen coordinates), or null when it hasn't been placed. */
+    public static int[] enterSpot(SharedPreferences sp) {
+        int x = sp.getInt(pk(ENTER, "x", 0), -1), y = sp.getInt(pk(ENTER, "y", 0), -1);
+        return x < 0 || y < 0 ? null : new int[] { x, y };
     }
 
-    /** A sample is saved (without decoding it). */
-    public static boolean hasRef(SharedPreferences sp, String key) {
-        String s = sp.getString(key, null);
-        return s != null && s.length() == GRID_W * GRID_H * 2;
-    }
-
-    /** null when missing or damaged. */
-    public static byte[] decode(String s) {
-        if (s == null || s.length() != GRID_W * GRID_H * 2) return null;
-        byte[] out = new byte[GRID_W * GRID_H];
-        for (int i = 0; i < out.length; i++) {
-            int hi = Character.digit(s.charAt(i * 2), 16), lo = Character.digit(s.charAt(i * 2 + 1), 16);
-            if (hi < 0 || lo < 0) return null;
-            out[i] = (byte) ((hi << 4) | lo);
-        }
-        return out;
-    }
-
-    /**
-     * How alike two patterns are (0..100). Only the parts that are NOT green (the text) count, so two different
-     * buttons don't look alike just because both are green.
-     */
-    public static int similarity(byte[] a, byte[] b) {
-        if (a == null || b == null || a.length != b.length) return -1;
-        int diff = 0, mass = 0;
-        for (int i = 0; i < a.length; i++) {
-            int x = a[i] & 0xFF, y = b[i] & 0xFF;
-            if (x > y) {
-                diff += x - y;
-                mass += x;
-            } else {
-                diff += y - x;
-                mass += y;
-            }
-        }
-        if (mass == 0) return 100;
-        return (int) Math.max(0, Math.round(100.0 * (1.0 - (double) diff / mass)));
-    }
+    /** The picked colour (0xRRGGBB), or -1 when none was picked. */
+    public static int enterColor(SharedPreferences sp) { return sp.getInt(ENTER_COLOR, -1); }
 
     /** The captured picture is upside down (rare). */
     public static final String FLIP = "flip";
 
-    // the yellow box (screen coordinates)
-    public static final String BOX_X = "box_x", BOX_Y = "box_y", BOX_W = "box_w", BOX_H = "box_h";
-    public static final String BOX_MX = "box_mx", BOX_MY = "box_my", BOX_SW = "box_sw", BOX_SH = "box_sh";
-
     // ------------------------------------------------------------------ Hold
-    /** Keep holding while inside the bunker (the red Exit Bunker button shows). */
-    public static final String HOLD_INSIDE = "hold_inside";
     /** Backup way of holding: one long press at a time instead of a joined press. Only you turn it on. */
     public static final String LONG_MODE = "long_mode";
 

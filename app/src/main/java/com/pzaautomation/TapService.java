@@ -4,7 +4,10 @@ import android.accessibilityservice.AccessibilityService;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.PixelFormat;
 import android.graphics.Point;
 import android.graphics.Typeface;
@@ -14,6 +17,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
+import android.util.TypedValue;
 import android.view.Display;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
@@ -22,7 +26,6 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
-import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -35,7 +38,7 @@ import java.util.List;
 /**
  * The accessibility service: everything that is shown on top of the game.
  * - the floating panel (4 cards + settings) and the small bar it shrinks to,
- * - Set positions: hold points H, tap points T, joystick J / J→ and the yellow box for the Enter button.
+ * - Set positions: hold points H, tap points T, joystick J / J→ and E, the spot on the Enter button.
  * The touches themselves are made by {@link TouchEngine}.
  */
 public class TapService extends AccessibilityService {
@@ -51,7 +54,7 @@ public class TapService extends AccessibilityService {
     private static final int TXT_SEC = 0xFFB0B0B0, TXT_HINT = 0xFF9A9A9A, PILL_OFF_TXT = 0xFFBDBDBD;
     /** Text on a card: light green (running), cream (waiting). */
     private static final int ST_ON = 0xFFE3F1E4, ST_WAIT = 0xFFFBE9D6;
-    private static final int HOLD_COLOR = 0xCC8E24AA, TAP_COLOR = 0xCC1E88E5, WALK_COLOR = 0xCC00897B, BOX_COLOR = 0xFFFFEB3B;
+    private static final int HOLD_COLOR = 0xCC8E24AA, TAP_COLOR = 0xCC1E88E5, WALK_COLOR = 0xCC00897B, ENTER_UI = 0xE0A65F00;
 
     private WindowManager wm;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -145,12 +148,12 @@ public class TapService extends AccessibilityService {
             updatePanel();
             return;
         }
-        if (Prefs.get(this).getInt(Prefs.BOX_W, 0) < 10) {
-            toast("Enter needs the yellow box. Tap \"Set positions\" and put it where the Enter Bunker button appears.");
+        if (Prefs.enterSpot(Prefs.get(this)) == null) {
+            toast("Enter needs its spot. Tap \"Set positions\" and drag E onto the Enter Bunker button.");
             return;
         }
-        if (Prefs.decode(Prefs.get(this).getString(Prefs.REF_ENTER, null)) == null) {
-            toast("Enter needs a sample of the button. Tap \"Set positions\", then \"Save Enter\" while Enter Bunker is showing in the yellow box.");
+        if (Prefs.enterColor(Prefs.get(this)) < 0) {
+            toast("Enter needs its color. Tap \"Set positions\", then \"Pick color\" while Enter Bunker is showing under E.");
             return;
         }
         if (!State.capturing) {
@@ -164,16 +167,12 @@ public class TapService extends AccessibilityService {
         updatePanel();
     }
 
-    /** Save the button that is showing in the yellow box: 1 = Enter Bunker, 2 = Revive. */
-    private void saveSample(int which) {
-        if (Prefs.get(this).getInt(Prefs.BOX_W, 0) < 10) {
-            toast("Place the yellow box first (Set positions).");
-            return;
-        }
-        CaptureService.sampleReq = which;
+    /** Pick the colour that is under E right now. */
+    private void pickColor() {
+        CaptureService.pickReq = true;
         State.wake();
         if (!State.capturing) {
-            // no screen capture yet: ask first, the sample is taken as soon as it starts
+            // no screen capture yet: ask first, the color is picked right after it starts
             startActivity(new Intent(this, LaunchActivity.class)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     .putExtra(LaunchActivity.EXTRA_CAPTURE, true));
@@ -335,12 +334,12 @@ public class TapService extends AccessibilityService {
 
     private LinearLayout panel, settingsBox;
     private WindowManager.LayoutParams panelLp;
-    private TextView title, settingsHead, insideChip, modeChip, lastLog;
+    private TextView title, settingsHead, modeChip, lastLog;
     /** Cards, in the order of NAMES. */
     private final LinearLayout[] cardBox = new LinearLayout[4];
     private final TextView[] cardPill = new TextView[4], cardSt = new TextView[4];
     private final int[] shownLevel = { -1, -1, -1, -1 };
-    private int shownInside = -1, shownMode = -1, shownLogVer = -1;
+    private int shownMode = -1, shownLogVer = -1;
     /** The numbers shown in the panel, updated when they are changed in the app. */
     private final List<Object[]> adjusters = new ArrayList<>();
 
@@ -532,7 +531,6 @@ public class TapService extends AccessibilityService {
 
     private void buildPanel() {
         Arrays.fill(shownLevel, -1);
-        shownInside = -1;
         shownMode = -1;
         shownLogVer = -1;
         adjusters.clear();
@@ -611,7 +609,7 @@ public class TapService extends AccessibilityService {
         settingsBox.setOrientation(LinearLayout.VERTICAL);
         adjustRow(settingsBox, "Enter: tap length", "How long it presses the button",
                 Prefs.TAP_MS, Prefs.D_TAP_MS, Prefs.TAP_STEPS);
-        adjustRow(settingsBox, "Enter: retry after", "Only if the same button stays. New bunkers never wait",
+        adjustRow(settingsBox, "Enter: retry after", "Only if the color is still there, so the tap missed",
                 Prefs.RETRY_MS, Prefs.D_RETRY_MS, Prefs.RETRY_STEPS);
         adjustRow(settingsBox, "Tap: every", "Time from one tap to the next",
                 Prefs.AT_EVERY, Prefs.D_AT_EVERY, Prefs.AT_EVERY_STEPS);
@@ -628,17 +626,6 @@ public class TapService extends AccessibilityService {
             updatePanel();
         });
         settingsBox.addView(modeChip, fill(8));
-        insideChip = chip("", 12, BTN, Color.WHITE);
-        insideChip.setMinHeight(dp(40));
-        insideChip.setOnClickListener(v -> {
-            haptic(v);
-            SharedPreferences sp = Prefs.get(this);
-            boolean now = !sp.getBoolean(Prefs.HOLD_INSIDE, true);
-            sp.edit().putBoolean(Prefs.HOLD_INSIDE, now).apply();
-            State.log("Keep holding inside the bunker: " + (now ? "on" : "off"));
-            updatePanel();
-        });
-        settingsBox.addView(insideChip, fill(6));
         body.addView(settingsBox, fill(2));
         applySettingsOpen(Prefs.get(this).getBoolean(Prefs.PANEL_SETTINGS, false));
 
@@ -709,12 +696,6 @@ public class TapService extends AccessibilityService {
         }
 
         SharedPreferences sp = Prefs.get(this);
-        int inside = sp.getBoolean(Prefs.HOLD_INSIDE, true) ? 1 : 0;
-        if (inside != shownInside) {
-            shownInside = inside;
-            insideChip.setText(inside == 1 ? "Keep holding inside the bunker: ON" : "Keep holding inside the bunker: OFF");
-            insideChip.setBackground(rounded(inside == 1 ? BTN_GREEN : BTN, 10));
-        }
         int mode = sp.getBoolean(Prefs.AT_ALL, false) ? 1 : 0;
         if (mode != shownMode) {
             shownMode = mode;
@@ -825,7 +806,6 @@ public class TapService extends AccessibilityService {
         try { wm.addView(panel, panelLp); } catch (Exception ignored) { }
         panel.post(() -> keepOnScreen(panel, panelLp));
         Arrays.fill(shownLevel, -1);
-        shownInside = -1;
         shownMode = -1;
         updatePanel();
     }
@@ -840,14 +820,14 @@ public class TapService extends AccessibilityService {
     // ================================================================== Set positions
 
     private static final class Marker {
-        final TextView v;
+        final View v;
         final WindowManager.LayoutParams lp;
         final String kind;
         final int idx;
         /** New (never saved) or dragged: only these are saved. */
         boolean dirty;
 
-        Marker(TextView v, WindowManager.LayoutParams lp, String kind, int idx) {
+        Marker(View v, WindowManager.LayoutParams lp, String kind, int idx) {
             this.v = v;
             this.lp = lp;
             this.kind = kind;
@@ -856,8 +836,6 @@ public class TapService extends AccessibilityService {
     }
 
     private final List<Marker> markers = new ArrayList<>();
-    private FrameLayout box;
-    private WindowManager.LayoutParams boxLp;
     private boolean markersVisible = false, panelHiddenForEdit = false;
     private LinearLayout toolbar;
     private TextView tbHold, tbTap, tbWalk;
@@ -881,7 +859,6 @@ public class TapService extends AccessibilityService {
         }
         panelHiddenForEdit = false;
         Arrays.fill(shownLevel, -1);
-        shownInside = -1;
         shownMode = -1;
         toast("Positions saved");
         updatePanel();
@@ -915,12 +892,12 @@ public class TapService extends AccessibilityService {
         return val;
     }
 
-    private TextView tbSaveEnter, tbSaveRevive;
+    private TextView tbPick, tbHint;
     private WindowManager.LayoutParams toolbarLp;
     /** Where the toolbar was dragged to (it is rebuilt when a count changes). -1 = not dragged yet. */
     private int tbX = -1, tbY = -1;
-    /** A sample is being taken: box, markers and toolbar are hidden for a moment. */
-    private boolean sampling = false;
+    /** The color is being picked: markers and toolbar are hidden for a moment. */
+    private boolean picking = false;
 
     private void showToolbar() {
         if (toolbar != null) return;
@@ -963,38 +940,28 @@ public class TapService extends AccessibilityService {
         divLp.topMargin = dp(10);
         body.addView(div, divLp);
 
-        // button samples: saved here, next to the yellow box that is being placed
-        LinearLayout sh = row();
-        View sq = new View(this);
-        GradientDrawable sd = new GradientDrawable();
-        sd.setStroke(dp(2), BOX_COLOR);
-        sd.setCornerRadius(dp(2));
-        sq.setBackground(sd);
-        LinearLayout.LayoutParams sql = new LinearLayout.LayoutParams(dp(12), dp(12));
-        sql.rightMargin = dp(8);
-        sh.addView(sq, sql);
-        LinearLayout st = nameAndHint("Button samples (yellow box)", "Teach the app what the buttons look like");
-        sh.addView(st);
-        body.addView(sh, fill(10));
+        // Enter: one marker, and the color that means "tap now"
+        LinearLayout er = row();
+        View dot = new View(this);
+        GradientDrawable dd = new GradientDrawable();
+        dd.setShape(GradientDrawable.OVAL);
+        dd.setColor(ENTER_UI | 0xFF000000);
+        dot.setBackground(dd);
+        LinearLayout.LayoutParams dl = new LinearLayout.LayoutParams(dp(12), dp(12));
+        dl.rightMargin = dp(8);
+        er.addView(dot, dl);
+        er.addView(nameAndHint("Enter (E)", "Taps when your color shows"),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        tbPick = chip("Pick color", 13, BTN, Color.WHITE);
+        tbPick.setMinHeight(dp(44));
+        tbPick.setPadding(dp(12), 0, dp(12), 0);
+        tbPick.setCompoundDrawablePadding(dp(8));
+        tbPick.setOnClickListener(v -> { haptic(v); pickColorFromEdit(); });
+        er.addView(tbPick, wrap(6));
+        body.addView(er, fill(10));
 
-        LinearLayout samples = row();
-        tbSaveEnter = chip("Save Enter", 13, BTN, Color.WHITE);
-        tbSaveEnter.setMinHeight(dp(44));
-        tbSaveEnter.setOnClickListener(v -> { haptic(v); saveSampleFromEdit(1); });
-        tbSaveRevive = chip("Save Revive", 13, BTN, Color.WHITE);
-        tbSaveRevive.setMinHeight(dp(44));
-        tbSaveRevive.setOnClickListener(v -> { haptic(v); saveSampleFromEdit(2); });
-        samples.addView(tbSaveEnter, weight(0));
-        samples.addView(tbSaveRevive, weight(6));
-        body.addView(samples, fill(6));
-
-        TextView hint = text(11, 0xFFA8A8A8, false);
-        hint.setText("1. Drag every marker to its place. The farther J\u2192 is from J, the faster you walk.\n"
-                + "2. Put the yellow box around the whole Enter Bunker button, only a little bigger. Drag its corner to resize.\n"
-                + "3. While Enter Bunker is showing in the box, tap Save Enter. When you die and Revive is showing, "
-                + "tap Save Revive, so the app never confuses the two.\n"
-                + "Keep the panel off the yellow box while playing, or the app can't see the button.");
-        body.addView(hint, fill(8));
+        tbHint = text(11, 0xFFA8A8A8, false);
+        body.addView(tbHint, fill(8));
 
         Point real = realSize();
         int w = Math.min(dp(320), real.x - dp(16));
@@ -1021,43 +988,56 @@ public class TapService extends AccessibilityService {
         tbHold.setText(String.valueOf(Prefs.count(sp, Prefs.HOLD)));
         tbTap.setText(String.valueOf(Prefs.count(sp, Prefs.TAP)));
         tbWalk.setText(Prefs.count(sp, Prefs.WALK) > 0 ? "on" : "0");
-        boolean hasE = Prefs.hasRef(sp, Prefs.REF_ENTER), hasR = Prefs.hasRef(sp, Prefs.REF_REVIVE);
-        tbSaveEnter.setText(hasE ? "\u2713 Save Enter" : "Save Enter");
-        tbSaveEnter.setBackground(rounded(hasE ? CARD_ON : BTN, 10));
-        tbSaveRevive.setText(hasR ? "\u2713 Save Revive" : "Save Revive");
-        tbSaveRevive.setBackground(rounded(hasR ? CARD_ON : BTN, 10));
+        int color = Prefs.enterColor(sp);
+        tbPick.setText(color < 0 ? "Pick color" : "Pick again");
+        tbPick.setContentDescription(color < 0 ? "Pick color. No color saved yet"
+                : "Pick again. Saved color: " + CaptureService.hex(color));
+        GradientDrawable swatch = null;
+        if (color >= 0) {
+            swatch = new GradientDrawable();
+            swatch.setColor(0xFF000000 | color);
+            swatch.setCornerRadius(dp(4));
+            swatch.setStroke(dp(1), Color.WHITE);
+            swatch.setSize(dp(20), dp(20));
+        }
+        tbPick.setCompoundDrawablesWithIntrinsicBounds(swatch, null, null, null);
+        // short, so the window covers as little of the game as possible: the steps are only shown until they are done
+        tbHint.setText(color < 0
+                ? "1. Drag E so its little window is on plain green of the Enter Bunker button, not on a letter, and where Revive "
+                + "never shows up.\n2. While Enter Bunker is showing, tap Pick color.\nIn the way? Drag this window by \u283F."
+                : "In the way? Drag this window by \u283F. While playing, keep the panel off E.");
     }
 
     /**
-     * Save a sample from Set positions. The yellow box (it has a see-through colour), the markers and the toolbar are
-     * hidden first so they aren't in the picture, and come back when the sample has been taken.
+     * Pick color in Set positions. The markers and the toolbar are hidden first, so the app doesn't pick its own colors,
+     * and come back when the color has been picked.
      */
-    private void saveSampleFromEdit(int which) {
-        if (sampling || !markersVisible) return;
-        sampling = true;
-        hideMarkers(); // also saves the box, so the sample is taken where it is now
+    private void pickColorFromEdit() {
+        if (picking || !markersVisible) return;
+        picking = true;
+        hideMarkers(); // also saves E, so the color is picked where it is now
         hideToolbar();
         main.postDelayed(() -> {
             boolean wasCapturing = State.capturing;
-            saveSample(which);
+            pickColor();
             // no screen capture yet: wait for the answer to Android's question
-            final long until = State.now() + (wasCapturing ? 5000 : 30000);
+            final long until = State.now() + (wasCapturing ? 6000 : 30000);
             main.postDelayed(new Runnable() {
                 @Override public void run() {
-                    boolean pending = CaptureService.sampleReq == which || CaptureService.sampleBusy;
+                    boolean pending = CaptureService.pickReq || CaptureService.pickBusy;
                     if (pending && State.now() < until) {
                         main.postDelayed(this, 100);
                         return;
                     }
-                    if (CaptureService.sampleReq == which) CaptureService.sampleReq = 0; // took too long: don't take it later
-                    sampling = false;
+                    CaptureService.pickReq = false; // took too long: don't pick later
+                    picking = false;
                     if (panelHiddenForEdit && panel != null && !markersVisible) {
                         showMarkers();
                         showToolbar();
                     }
                 }
             }, 150);
-        }, 250); // time for the screen to be drawn without the box and markers
+        }, 250); // time for the screen to be drawn without the markers
     }
 
     private void hideToolbar() {
@@ -1098,8 +1078,49 @@ public class TapService extends AccessibilityService {
         return t;
     }
 
+    /**
+     * E: a ring like the other markers, but with a little window in the middle, because it matters exactly what is under
+     * it. The window is about as big as the spot that is watched.
+     */
+    private final class SpotMarker extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path ring = new Path();
+
+        SpotMarker() {
+            super(TapService.this);
+            paint.setTypeface(Typeface.DEFAULT_BOLD);
+            paint.setTextAlign(Paint.Align.CENTER);
+            paint.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 12, getResources().getDisplayMetrics()));
+            setContentDescription("E: the spot on the Enter Bunker button");
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            float m = getWidth() / 2f, line = dp(3), out = m - line / 2, in = dp(CaptureService.SPOT_DP) * 0.75f;
+            ring.reset();
+            ring.setFillType(Path.FillType.EVEN_ODD);
+            ring.addCircle(m, m, out, Path.Direction.CW);
+            ring.addCircle(m, m, in, Path.Direction.CW);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(ENTER_UI);
+            canvas.drawPath(ring, paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setColor(Color.WHITE);
+            paint.setStrokeWidth(line);
+            canvas.drawCircle(m, m, out, paint);
+            paint.setStrokeWidth(dp(1.5f));
+            canvas.drawCircle(m, m, in, paint);
+            paint.setStyle(Paint.Style.FILL);
+            // the letter in the middle of the ring, above the window
+            canvas.drawText("E", m, (line + m - in) / 2 - (paint.ascent() + paint.descent()) / 2, paint);
+        }
+    }
+
     private void addMarker(SharedPreferences sp, String kind, int idx, String label, int color, int defX, int defY, int size) {
-        TextView m = makeMarker(label, color, label.length() > 2 ? 13 : 15);
+        addMarker(sp, makeMarker(label, color, label.length() > 2 ? 13 : 15), kind, idx, defX, defY, size);
+    }
+
+    private void addMarker(SharedPreferences sp, View m, String kind, int idx, int defX, int defY, int size) {
         Point real = realSize();
         // a saved place outside the screen (rotated) is shown at the edge, so it can always be seen
         int x = Math.max(0, Math.min(real.x - size, sp.getInt(Prefs.pk(kind, "mx", idx), defX)));
@@ -1118,8 +1139,13 @@ public class TapService extends AccessibilityService {
         if (markersVisible || wm == null) return;
         SharedPreferences sp = Prefs.get(this);
         Point real = realSize();
-        showBox(sp, real.x, real.y);
         int size = dp(50);
+        // E first, so it lies under the others. Default: the old place of the yellow box (after the update to 1.16), or the
+        // bottom centre, where the Enter Bunker button usually appears
+        int[] spot = Prefs.enterSpot(sp);
+        boolean known = spot != null && sp.getInt(Prefs.ENTER_SW, -1) == real.x && sp.getInt(Prefs.ENTER_SH, -1) == real.y;
+        addMarker(sp, new SpotMarker(), Prefs.ENTER, 0, (known ? spot[0] : real.x * 2 / 5) - size / 2,
+                (known ? spot[1] : real.y * 3 / 4) - size / 2, size);
         for (int i = 0; i < Prefs.count(sp, Prefs.HOLD); i++) {
             addMarker(sp, Prefs.HOLD, i, "H" + (i + 1), HOLD_COLOR,
                     real.x / 4 + i * (size + dp(10)), real.y / 2, size);
@@ -1144,11 +1170,6 @@ public class TapService extends AccessibilityService {
             try { wm.removeView(mk.v); } catch (Exception ignored) { }
         }
         markers.clear();
-        if (box != null) {
-            saveBox();
-            try { wm.removeView(box); } catch (Exception ignored) { }
-            box = null;
-        }
         markersVisible = false;
     }
 
@@ -1157,95 +1178,15 @@ public class TapService extends AccessibilityService {
         if (!mk.dirty || m == null || m.getWidth() == 0) return;
         int[] loc = new int[2];
         m.getLocationOnScreen(loc);
-        Prefs.get(this).edit()
-                .putInt(Prefs.pk(mk.kind, "x", mk.idx), loc[0] + m.getWidth() / 2)
+        SharedPreferences.Editor e = Prefs.get(this).edit();
+        if (Prefs.ENTER.equals(mk.kind)) {
+            Point real = realSize();
+            e.putInt(Prefs.ENTER_SW, real.x).putInt(Prefs.ENTER_SH, real.y);
+        }
+        e.putInt(Prefs.pk(mk.kind, "x", mk.idx), loc[0] + m.getWidth() / 2)
                 .putInt(Prefs.pk(mk.kind, "y", mk.idx), loc[1] + m.getHeight() / 2)
                 .putInt(Prefs.pk(mk.kind, "mx", mk.idx), mk.lp.x)
                 .putInt(Prefs.pk(mk.kind, "my", mk.idx), mk.lp.y)
-                .apply();
-    }
-
-    private void showBox(SharedPreferences sp, int screenW, int screenH) {
-        box = new FrameLayout(this);
-        GradientDrawable d = new GradientDrawable();
-        d.setColor(0x22FFEB3B);
-        d.setStroke(dp(3), BOX_COLOR);
-        box.setBackground(d);
-        TextView lbl = text(11, Color.BLACK, true);
-        lbl.setText(" Enter Bunker button ");
-        lbl.setBackgroundColor(BOX_COLOR);
-        box.addView(lbl, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.START));
-        TextView handle = text(14, Color.BLACK, true);
-        handle.setText("\u2198");
-        handle.setGravity(Gravity.CENTER);
-        handle.setBackgroundColor(BOX_COLOR);
-        int hs = dp(34);
-        box.addView(handle, new FrameLayout.LayoutParams(hs, hs, Gravity.BOTTOM | Gravity.END));
-
-        boolean same = sp.getInt(Prefs.BOX_SW, -1) == screenW && sp.getInt(Prefs.BOX_SH, -1) == screenH;
-        int w = same ? sp.getInt(Prefs.BOX_W, 0) : 0, h = same ? sp.getInt(Prefs.BOX_H, 0) : 0;
-        if (w < dp(60) || h < dp(30)) {
-            // default: bottom centre, where the Enter Bunker button usually appears
-            w = screenW / 4;
-            h = screenH / 8;
-            boxLp = overlayParams((screenW - w) / 2, screenH * 3 / 4 - h / 2, w, h);
-        } else {
-            boxLp = overlayParams(sp.getInt(Prefs.BOX_MX, 0), sp.getInt(Prefs.BOX_MY, 0), w, h);
-        }
-        final WindowManager.LayoutParams lp = boxLp;
-        final FrameLayout bx = box;
-        makeDraggable(bx, bx, lp, this::saveBox);
-        final int minW = dp(60), minH = dp(30);
-        handle.setOnTouchListener(new View.OnTouchListener() {
-            float downX, downY;
-            int startW, startH;
-
-            @Override
-            public boolean onTouch(View v, MotionEvent e) {
-                switch (e.getActionMasked()) {
-                    case MotionEvent.ACTION_DOWN:
-                        startW = lp.width;
-                        startH = lp.height;
-                        downX = e.getRawX();
-                        downY = e.getRawY();
-                        return true;
-                    case MotionEvent.ACTION_MOVE:
-                        lp.width = Math.max(minW, startW + Math.round(e.getRawX() - downX));
-                        lp.height = Math.max(minH, startH + Math.round(e.getRawY() - downY));
-                        try { wm.updateViewLayout(bx, lp); } catch (Exception ignored) { }
-                        return true;
-                    case MotionEvent.ACTION_UP:
-                    case MotionEvent.ACTION_CANCEL:
-                        bx.post(TapService.this::saveBox);
-                        return true;
-                    default:
-                        return false;
-                }
-            }
-        });
-        try {
-            wm.addView(bx, lp);
-            bx.post(this::saveBox); // the default box is saved too
-        } catch (Exception e) {
-            box = null;
-        }
-    }
-
-    private void saveBox() {
-        if (box == null || box.getWidth() == 0) return;
-        int[] loc = new int[2];
-        box.getLocationOnScreen(loc);
-        Point real = realSize();
-        Prefs.get(this).edit()
-                .putInt(Prefs.BOX_X, loc[0])
-                .putInt(Prefs.BOX_Y, loc[1])
-                .putInt(Prefs.BOX_W, box.getWidth())
-                .putInt(Prefs.BOX_H, box.getHeight())
-                .putInt(Prefs.BOX_MX, boxLp.x)
-                .putInt(Prefs.BOX_MY, boxLp.y)
-                .putInt(Prefs.BOX_SW, real.x)
-                .putInt(Prefs.BOX_SH, real.y)
                 .apply();
     }
 

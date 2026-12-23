@@ -41,8 +41,6 @@ final class TouchEngine {
     // ------------------------------------------------------------------ timing (ms)
     /** Length of one piece while the Enter button can show up any moment: an Enter tap waits at most this long. */
     private static final long PIECE_READY = 50;
-    /** Length of one piece while you are inside the bunker. */
-    private static final long PIECE_INSIDE = 100;
     /** Length of one piece while Enter is off: nothing urgent can come, so fewer pieces. */
     private static final long PIECE_CALM = 200;
     /** First piece of the joystick: the thumb slides from J to J→ in this time. */
@@ -243,7 +241,7 @@ final class TouchEngine {
         long every, press;
         /** "All together" while fingers stay down: time per round when the points are pressed right after each other. */
         long everyRound;
-        boolean all, keepInside;
+        boolean all;
     }
 
     private Cfg cfg;
@@ -267,7 +265,6 @@ final class TouchEngine {
         long round = c.taps.length * (c.press + 1);
         c.everyRound = Math.max(c.every, round);
         c.all = sp.getBoolean(Prefs.AT_ALL, false);
-        c.keepInside = sp.getBoolean(Prefs.HOLD_INSIDE, true);
         cfg = c;
         return c;
     }
@@ -280,7 +277,7 @@ final class TouchEngine {
     /** The fingers that should be down right now: {x, y, slide to x, slide to y}. */
     private int[][] wanted(Cfg c) {
         if (State.now() < State.pausedUntil || panelTouched()) return NONE;
-        boolean hold = State.holdOn && c.hold.length > 0 && (c.keepInside || !State.inside);
+        boolean hold = State.holdOn && c.hold.length > 0;
         boolean walk = State.walkOn && c.walk != null;
         if (c == wantedCfg && hold == wantedHold && walk == wantedWalk) return wantedLast;
         int n = (hold ? c.hold.length : 0) + (walk ? 1 : 0);
@@ -578,7 +575,7 @@ final class TouchEngine {
         long from = down.isEmpty() ? 0 : JOIN_GAP;
 
         long length = want.length == 0 ? 1 : sliding ? SLIDE
-                : !State.enterOn ? PIECE_CALM : State.inside ? PIECE_INSIDE : PIECE_READY;
+                : State.enterOn ? PIECE_READY : PIECE_CALM;
         if (enter != null) length = Math.max(length, from + enter.ms);
         Taps taps = null;
         if (tapping) {
