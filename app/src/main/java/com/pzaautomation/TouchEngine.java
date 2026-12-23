@@ -122,8 +122,6 @@ final class TouchEngine {
         final int x, y;
         final long ms;
         private boolean finished;
-        /** Press everything anew for this tap instead of joining the fingers that are down. */
-        private boolean anew;
         /** The tap went through. false = cut off or not sent. */
         boolean ok;
         /** When it was sent to Android and when it was finished (State.now). */
@@ -136,14 +134,9 @@ final class TouchEngine {
         }
     }
 
-    /**
-     * Tap Enter as soon as possible, before anything else. Waits until it is done.
-     * anew: the last tap did nothing at all, so the game may not be getting the app's fingers anymore (see 5. in the
-     * class description). Hold and Walk let go for about 1 ms.
-     */
-    EnterTap tapEnter(int x, int y, long ms, boolean anew) throws InterruptedException {
+    /** Tap Enter as soon as possible, before anything else. Waits until it is done. */
+    EnterTap tapEnter(int x, int y, long ms) throws InterruptedException {
         EnterTap t = new EnterTap(x, y, ms);
-        t.anew = anew;
         if (x < 0 || y < 0) return t;
         long until = State.now() + ms + 3000;
         synchronized (lock) {
@@ -179,16 +172,22 @@ final class TouchEngine {
 
     // ------------------------------------------------------------------ your finger on the game
 
+    /** Android's report about the app's own press can't be later than this. */
+    private static final long OWN_PRESS = 400;
+
     /** You touched the game, so whatever the app was holding there is gone. */
     private volatile boolean lost = false;
+    /** Something is being held, and when that was last pressed anew. */
+    private volatile boolean holding = false;
+    private volatile long pressedAt = 0;
     private long lostLogAt = -10_000;
 
     /**
-     * A finger went down outside the app's own windows. The app's own touches come by here as well, but those don't
-     * belong to a real device (their id is 0 or -1).
+     * A finger went down outside the app's own windows: yours or one of the app's. Yours has a real device (id above 0).
+     * And while something is held, the app itself never puts down a new first finger, so then it is yours in any case.
      */
-    void screenTouch(int deviceId) {
-        if (deviceId <= 0) return;
+    void screenTouch(int deviceId, long time) {
+        if (deviceId <= 0 && !(holding && time - pressedAt > OWN_PRESS)) return;
         State.pausedUntil = State.now() + AFTER_TOUCH;
         lost = true;
         poke();
@@ -203,6 +202,7 @@ final class TouchEngine {
         live = null;
         down.clear();
         pieces = 0;
+        holding = false;
         if (!held) return;
         State.holdCuts++;
         long now = State.now();
@@ -210,18 +210,6 @@ final class TouchEngine {
             lostLogAt = now;
             State.log("You touched the screen: Hold / Walk press again in " + AFTER_TOUCH / 1000.0 + " s");
         }
-    }
-
-    // ------------------------------------------------------------------ Android's screen capture question
-
-    /** The question is on the screen: touch nothing, or the app could answer it for you. */
-    private volatile boolean asking = false;
-
-    void setAsking(boolean on) {
-        if (asking == on) return;
-        if (!on) State.pausedUntil = State.now() + AFTER_TOUCH; // you just touched the screen to answer
-        asking = on;
-        poke();
     }
 
     // ------------------------------------------------------------------ your finger on the app's own panel
@@ -291,7 +279,7 @@ final class TouchEngine {
 
     /** The fingers that should be down right now: {x, y, slide to x, slide to y}. */
     private int[][] wanted(Cfg c) {
-        if (State.now() < State.pausedUntil || panelTouched() || asking) return NONE;
+        if (State.now() < State.pausedUntil || panelTouched()) return NONE;
         boolean hold = State.holdOn && c.hold.length > 0 && (c.keepInside || !State.inside);
         boolean walk = State.walkOn && c.walk != null;
         if (c == wantedCfg && hold == wantedHold && walk == wantedWalk) return wantedLast;
@@ -383,7 +371,7 @@ final class TouchEngine {
     private boolean tapWasOn = false;
 
     private boolean tapping(Cfg c) {
-        boolean on = State.tapOn && c.taps.length > 0 && !panelTouched() && !asking;
+        boolean on = State.tapOn && c.taps.length > 0 && !panelTouched();
         if (on && !tapWasOn) {
             tapDue = State.now();
             tapNext = 0;
@@ -551,7 +539,6 @@ final class TouchEngine {
         int[][] want = longMode ? NONE : wanted(c);
         boolean tapping = tapping(c);
         EnterTap enter = takeEnter();
-        if (enter != null && enter.anew) down.clear(); // not a joined piece, so Android swaps old for new at once
         boolean fingers = want.length > 0 || !down.isEmpty();
         long now = State.now();
         if (down.isEmpty()) idsUsed = 0;
@@ -629,6 +616,8 @@ final class TouchEngine {
             b.addStroke(f.stroke.continueStroke(at(f.x, f.at[3]), 0, 1, false));
         }
 
+        if (from == 0) pressedAt = State.now(); // everything in this gesture is pressed anew
+        holding = !next.isEmpty();
         Sent sent = send(b.build());
         if (enter != null) enter.sentAt = sent.at;
         // only taps running: an Enter tap may cut in. With fingers down it joins the next piece instead.
@@ -650,6 +639,7 @@ final class TouchEngine {
         boolean early = pieces <= 1;
         pieces = 0;
         down.clear();
+        holding = false;
         finish(enter, false);
         if (r == CUT_IN) return; // the Enter tap goes out in the next step and replaces this gesture
         if (want.length > 0) cut(r, early, enter != null ? "with an Enter tap" : taps != null && taps.end > 0 ? "with a tap" : "holding");
@@ -685,6 +675,7 @@ final class TouchEngine {
         countLongTaps(cfg(), false);
         int[] f = liveFingers[0];
         live = null;
+        holding = false;
         GestureDescription.Builder b = new GestureDescription.Builder();
         b.addStroke(new StrokeDescription(at(f[2], f[3]), 0, 1));
         await(send(b.build()), 1000, false);
@@ -751,6 +742,8 @@ final class TouchEngine {
         if (enter != null) b.addStroke(new StrokeDescription(at(enter.x, enter.y), 0, enter.ms));
         addTaps(b, c, taps);
 
+        pressedAt = State.now();
+        holding = true;
         Sent s = send(b.build());
         live = s;
         liveFingers = want;

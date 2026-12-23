@@ -16,9 +16,9 @@ All four can run at the same time.
 1. Install the APK. It installs over an older PZAautomation and keeps your settings.
 2. Open the app and turn on **PZAautomation (auto touch)** in Accessibility. If the switch is grey (Android 13 and newer), use **Open App info**, then the ⋮ menu > *Allow restricted settings*. If the app says it is on but not running, turn it off and on again.
 3. Tap **Show the panel over the game** and open Roblox.
-4. On the panel tap **Set positions**. The panel becomes a thin bar at the top. Drag **H** to the bunker skill, **J** to the joystick and **J→** to where the thumb should go. Put the **yellow box** around the whole Enter Bunker button, only a little bigger. Tap **H**, **T** or **J** in the bar to add or remove points, and **?** for these steps.
+4. On the panel tap **Set positions**. Drag **H** to the bunker skill, **J** to the joystick and **J→** to where the thumb should go. Put the **yellow box** around the whole Enter Bunker button, only a little bigger.
 5. While **Enter Bunker** is showing in the box, tap **Save Enter** (needed). When you die and **Revive** is showing, tap **Save Revive** (recommended). Then tap **Done**.
-6. Turn on Hold, Walk and Enter. Android asks for screen capture the first time you turn Enter on. The panel hides while it asks.
+6. Turn on Hold, Walk and Enter. Android asks for screen capture the first time you turn Enter on.
 
 Keep the panel off the yellow box while playing, otherwise the app can't see the button.
 
@@ -47,7 +47,7 @@ Green = running, orange = on but it can't work right now (the card says why), gr
 
 **Hold and Walk** are one endless press, sent to Android in short joined pieces. Up to 1.13 Android cut that press again and again. The cause was in the app, not in the phones: taps started at the very first moment of a piece, and pieces in which no finger moved count as cancelled. `TouchEngine` explains the rules it follows now. The old workaround, Long press mode, is still there as a backup, but it never turns on by itself anymore. In that mode Hold and Walk let go very briefly at every Enter tap.
 
-**Touching the screen yourself** takes the app's fingers off the game. Hold and Walk press again after half a second. If you are still dragging by then, they take over and your drag ends. Android up to version 15 tells the app when this happens. Android 16 can do it without telling, which stopped everything for good in 1.14. That's why the panel and the small bar now notice your touches (only that you touched, not where). As a second safety, an Enter tap that did nothing makes the app press everything again. While you touch the app's own panel, it makes no new Hold, Walk or Tap touches, so its buttons work.
+**Touching the screen yourself** makes Android drop the app's fingers. Hold and Walk press again after half a second. While you touch the app's own panel, it makes no new Hold, Walk or Tap touches, so its buttons work.
 
 ## Build
 

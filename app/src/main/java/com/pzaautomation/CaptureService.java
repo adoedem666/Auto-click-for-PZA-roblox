@@ -485,8 +485,7 @@ public class CaptureService extends Service {
         int redInRow = 0, freshSinceTap = 0;
         long lastTapAt = 0, lastPreview = 0;
         // for the log: when this bunker's button was first and last seen, taps on it, pictures per second, picture age
-        long seenAt = 0, backAt = 0, lastSeenAt = 0, frameAt = 0, fpsFrom = State.now();
-        boolean wasVisible = false;
+        long seenAt = 0, lastSeenAt = 0, frameAt = 0, fpsFrom = State.now();
         int taps = 0, cuts = 0, fpsCount = 0, fps = 0, lagMs = -1;
 
         while (alive) {
@@ -510,7 +509,7 @@ public class CaptureService extends Service {
                     setPaused(true);
                     State.inside = false;
                     State.isEnter = false;
-                    visible = tapped = wasVisible = false;
+                    visible = tapped = false;
                     newBunker = true;
                     seenAt = 0;
                     taps = cuts = redInRow = 0;
@@ -575,8 +574,6 @@ public class CaptureService extends Service {
                     }
                 }
 
-                if (visible && !wasVisible) backAt = frameAt; // it (re)appeared in this picture
-                wasVisible = visible;
                 if (!visible) {
                     tapped = false;
                     freshSinceTap = 0;
@@ -602,10 +599,7 @@ public class CaptureService extends Service {
                     if (ready && (!tapped || freshSinceTap >= FRESH_FRAMES)) {
                         int x = Math.round(tapCx * realW / capW), y = Math.round(tapCy * realH / capH);
                         TapService service = TapService.instance;
-                        // Still the same button after a complete tap: maybe the game is just slow, but maybe the tap didn't
-                        // reach it. So don't rely on the fingers that are down.
-                        boolean noEffect = tapped && !lastTapCut;
-                        TouchEngine.EnterTap t = service == null ? null : service.touch.tapEnter(x, y, c.tapMs, noEffect);
+                        TouchEngine.EnterTap t = service == null ? null : service.touch.tapEnter(x, y, c.tapMs);
                         boolean ok = t != null && t.ok, first = taps + cuts == 0;
                         if (ok) {
                             taps++;
@@ -613,11 +607,9 @@ public class CaptureService extends Service {
                         } else {
                             cuts++;
                         }
-                        String line = first ? "Enter seen (" + State.matchEnter + "% match)"
-                                : tapped ? "Enter still there, tapped again" : "Enter came back, tapped";
+                        String line = first ? "Enter seen (" + State.matchEnter + "% match)" : "Enter still there, tapped again";
                         if (t != null && t.sentAt > 0) {
-                            long from = tapped ? seenAt : backAt;
-                            line += " \u00B7 tap sent +" + (t.sentAt - from) + " ms, done +" + (t.doneAt - from) + " ms";
+                            line += " \u00B7 tap sent +" + (t.sentAt - seenAt) + " ms, done +" + (t.doneAt - seenAt) + " ms";
                         }
                         if (!ok) line += " (cut off)";
                         if (first && lagMs >= 0) line += " \u00B7 picture " + lagMs + " ms old";

@@ -307,7 +307,7 @@ public class MainActivity extends Activity {
                 12, SUB, false);
         LinearLayout lh = row(logSection.body);
         lh.setPadding(0, dp(8), 0, 0);
-        TextView copy = chip("Copy", BTN, v -> copy("PZAautomation log", "PZAautomation " + versionName() + " \u00B7 " + State.device() + "\n" + State.logTail(300)));
+        TextView copy = chip("Copy", BTN, v -> copy("PZAautomation log", "PZAautomation " + versionName() + "\n" + State.logTail(300)));
         TextView clear = chip("Clear", BTN, v -> { State.clearLog(); refresh(); });
         lh.addView(copy, wrapLp(0));
         lh.addView(clear, wrapLp(6));
@@ -326,9 +326,8 @@ public class MainActivity extends Activity {
                 { "Panel", "Tap a card to turn it on or off. Green is running, orange is on but can't work right now, grey is "
                         + "off. \u2014 shrinks the panel to a small bar, the round \u2304 button opens it again, \u283F drags "
                         + "it, and \u2715 stops everything." },
-                { "Touching the screen yourself", "Android takes the app's fingers off the game when you touch it. Hold and Walk "
-                        + "press again half a second later. If you are still dragging by then, they take over and your drag ends, "
-                        + "so short touches work best." },
+                { "Touching the screen yourself", "Android drops the app's fingers when you touch the screen. Hold and Walk press "
+                        + "again after half a second, so keep your hands off while it matters." },
                 { "Privacy", "The screen capture is only used to look for the button inside the yellow box. Nothing is saved as a "
                         + "picture or sent anywhere." },
         };
@@ -341,7 +340,7 @@ public class MainActivity extends Activity {
         errText.setPadding(dp(2), dp(12), dp(2), 0);
         errText.setOnClickListener(v -> {
             String all = sp.getString(CrashLog.LAST_CRASH, "") + "\n" + sp.getString(CrashLog.LAST_ERROR, "");
-            copy("PZAautomation error", "PZAautomation " + versionName() + " \u00B7 " + State.device() + "\n" + all.trim());
+            copy("PZAautomation error", "PZAautomation " + versionName() + "\n" + all.trim());
             CrashLog.clear(this);
         });
     }

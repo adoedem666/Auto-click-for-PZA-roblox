@@ -1,7 +1,6 @@
 package com.pzaautomation;
 
 import android.graphics.Bitmap;
-import android.os.Build;
 import android.os.SystemClock;
 
 import java.text.SimpleDateFormat;
@@ -95,11 +94,6 @@ public final class State {
     private static String onOff(boolean on) { return on ? "on" : "off"; }
 
     public static long now() { return SystemClock.uptimeMillis(); }
-
-    /** For the log: some things work differently on other Android versions and phones. */
-    public static String device() {
-        return "Android " + Build.VERSION.RELEASE + " \u00B7 " + Build.MANUFACTURER + " " + Build.MODEL;
-    }
 
     // ------------------------------------------------------------------ sleeping and waking
     // Background threads sleep while there is nothing to do and are woken the moment something changes.
