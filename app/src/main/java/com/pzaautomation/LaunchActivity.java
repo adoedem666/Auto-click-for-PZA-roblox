@@ -30,6 +30,7 @@ public class LaunchActivity extends Activity {
             finish();
             return;
         }
+        ts.setAsking(false); // never leave the panel hidden when it is opened
         ts.showPanel();
         if (!startEnter() && !getIntent().getBooleanExtra(EXTRA_CAPTURE, false)) {
             finish();
@@ -42,8 +43,10 @@ public class LaunchActivity extends Activity {
         }
         try {
             MediaProjectionManager mpm = getSystemService(MediaProjectionManager.class);
+            ts.setAsking(true);
             startActivityForResult(mpm.createScreenCaptureIntent(), REQ);
         } catch (Exception e) {
+            ts.setAsking(false);
             Toast.makeText(this, "Could not ask for screen capture: " + e.getMessage(), Toast.LENGTH_LONG).show();
             finish();
         }
@@ -57,6 +60,8 @@ public class LaunchActivity extends Activity {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == REQ) {
+            TapService ts = TapService.instance;
+            if (ts != null) ts.setAsking(false);
             if (resultCode == RESULT_OK && data != null) {
                 Intent i = new Intent(this, CaptureService.class);
                 i.putExtra(CaptureService.EXTRA_CODE, resultCode);

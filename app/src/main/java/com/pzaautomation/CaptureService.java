@@ -46,8 +46,11 @@ public class CaptureService extends Service {
     public static final String EXTRA_DATA = "data";
     public static final String ACTION_STOP = "com.pzaautomation.STOP";
     private static final String CHANNEL = "capture";
-    /** Longest side of the capture. Colours need no detail, and small is light. */
-    private static final int MAX_SIDE = 640;
+    /**
+     * Longest side of the capture. Colours need little detail, and copying the screen is the heaviest thing the app does.
+     * Not smaller: the spot under E is only about 5 x 5 pixels here, below this edges and letters count too much.
+     */
+    private static final int MAX_SIDE = 480;
     /**
      * An Enter tap that was CUT OFF by your own finger is repeated after this. Not sooner: you may have tapped Enter
      * yourself, and then a second tap would land on Exit.
@@ -166,8 +169,32 @@ public class CaptureService extends Service {
     }
 
     private void startAsForeground() {
-        NotificationManager nm = getSystemService(NotificationManager.class);
-        nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Screen capture", NotificationManager.IMPORTANCE_LOW));
+        getSystemService(NotificationManager.class).createNotificationChannel(
+                new NotificationChannel(CHANNEL, "Screen capture", NotificationManager.IMPORTANCE_LOW));
+        shownOn = State.enterOn;
+        Notification n = notification();
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
+        } else {
+            startForeground(1, n);
+        }
+    }
+
+    /** What the notification says now. */
+    private volatile boolean shownOn = false;
+
+    /** Enter was turned on or off: say so in the notification. */
+    private void updateNotification() {
+        if (State.enterOn == shownOn) return;
+        shownOn = State.enterOn;
+        main.post(() -> {
+            // not after the capture has stopped, or the notification would come back
+            if (!alive) return;
+            try { getSystemService(NotificationManager.class).notify(1, notification()); } catch (Exception ignored) { }
+        });
+    }
+
+    private Notification notification() {
         PendingIntent piPanel = PendingIntent.getActivity(this, 1,
                 new Intent(this, LaunchActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
@@ -175,20 +202,17 @@ public class CaptureService extends Service {
                 new Intent(this, CaptureService.class).setAction(ACTION_STOP),
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         Icon ic = Icon.createWithResource(this, android.R.drawable.ic_menu_view);
-        Notification n = new Notification.Builder(this, CHANNEL)
-                .setContentTitle("PZAautomation is watching for Enter Bunker")
-                .setContentText("Tap to show the panel")
+        boolean on = State.enterOn;
+        return new Notification.Builder(this, CHANNEL)
+                .setContentTitle(on ? "Enter is on" : "Enter is off")
+                .setContentText(on ? "Watching the spot under E" : "Not watching the screen. You can turn it on without being asked again")
+                .setOnlyAlertOnce(true)
                 .setSmallIcon(android.R.drawable.ic_menu_view)
                 .setOngoing(true)
                 .setContentIntent(piPanel)
                 .addAction(new Notification.Action.Builder(ic, "Show panel", piPanel).build())
                 .addAction(new Notification.Action.Builder(ic, "Stop everything", piStop).build())
                 .build();
-        if (Build.VERSION.SDK_INT >= 29) {
-            startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
-        } else {
-            startForeground(1, n);
-        }
     }
 
     @Override
@@ -489,6 +513,7 @@ public class CaptureService extends Service {
             Cfg c = cfg();
             boolean watching = false;
             try {
+                updateNotification();
                 if (pickReq) {
                     pickBusy = true; // set before pickReq is cleared, so it never looks finished too early
                     pickReq = false;

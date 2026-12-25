@@ -330,6 +330,26 @@ public class TapService extends AccessibilityService {
         lp.flags |= WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH;
     }
 
+    // ================================================================== Android's screen capture question
+
+    private boolean asking = false;
+    private final Runnable askingOver = () -> setAsking(false);
+
+    /** Android's question is shown or answered. The panel would cover it, so it is hidden meanwhile. */
+    void setAsking(boolean on) {
+        main.removeCallbacks(askingOver);
+        if (on) main.postDelayed(askingOver, 60_000); // you left without answering: don't stay hidden forever
+        asking = on;
+        touch.setAsking(on);
+        applyAsking();
+    }
+
+    private void applyAsking() {
+        int v = asking ? View.GONE : View.VISIBLE;
+        if (panel != null) panel.setVisibility(v);
+        if (mini != null) mini.setVisibility(v);
+    }
+
     // ================================================================== panel
 
     private LinearLayout panel, settingsBox;
@@ -416,6 +436,7 @@ public class TapService extends AccessibilityService {
             panelLp = overlayParams(sp.getInt(Prefs.PANEL_X, dp(12)), sp.getInt(Prefs.PANEL_Y, dp(40)),
                     dp(300), ViewGroup.LayoutParams.WRAP_CONTENT);
             watchTouches(panelLp);
+            applyAsking();
             makeDraggable(title, panel, panelLp, () -> { keepOnScreen(panel, panelLp); savePanelPos(); });
             try {
                 wm.addView(panel, panelLp);
@@ -769,6 +790,7 @@ public class TapService extends AccessibilityService {
 
         lpMini = overlayParams(panelLp.x, panelLp.y, ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         watchTouches(lpMini);
+        applyAsking();
         makeDraggable(grip, mini, lpMini, () -> { keepOnScreen(mini, lpMini); savePanelPos(); });
         try {
             wm.addView(mini, lpMini);
@@ -1021,7 +1043,7 @@ public class TapService extends AccessibilityService {
             boolean wasCapturing = State.capturing;
             pickColor();
             // no screen capture yet: wait for the answer to Android's question
-            final long until = State.now() + (wasCapturing ? 6000 : 30000);
+            final long until = State.now() + (wasCapturing ? 6000 : 60000);
             main.postDelayed(new Runnable() {
                 @Override public void run() {
                     boolean pending = CaptureService.pickReq || CaptureService.pickBusy;

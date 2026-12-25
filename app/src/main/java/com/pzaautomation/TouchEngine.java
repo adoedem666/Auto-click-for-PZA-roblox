@@ -210,6 +210,18 @@ final class TouchEngine {
         }
     }
 
+    // ------------------------------------------------------------------ Android's screen capture question
+
+    /** The question is on the screen: no Hold, Walk or Tap touches, or the app could answer it for you. */
+    private volatile boolean asking = false;
+
+    void setAsking(boolean on) {
+        if (asking == on) return;
+        if (!on) State.pausedUntil = State.now() + AFTER_TOUCH; // you just touched the screen to answer
+        asking = on;
+        poke();
+    }
+
     // ------------------------------------------------------------------ your finger on the app's own panel
 
     /** 0 = not touched. While you touch the panel nothing new is pressed, because that would cancel your touch. */
@@ -276,7 +288,7 @@ final class TouchEngine {
 
     /** The fingers that should be down right now: {x, y, slide to x, slide to y}. */
     private int[][] wanted(Cfg c) {
-        if (State.now() < State.pausedUntil || panelTouched()) return NONE;
+        if (State.now() < State.pausedUntil || panelTouched() || asking) return NONE;
         boolean hold = State.holdOn && c.hold.length > 0;
         boolean walk = State.walkOn && c.walk != null;
         if (c == wantedCfg && hold == wantedHold && walk == wantedWalk) return wantedLast;
@@ -368,7 +380,7 @@ final class TouchEngine {
     private boolean tapWasOn = false;
 
     private boolean tapping(Cfg c) {
-        boolean on = State.tapOn && c.taps.length > 0 && !panelTouched();
+        boolean on = State.tapOn && c.taps.length > 0 && !panelTouched() && !asking;
         if (on && !tapWasOn) {
             tapDue = State.now();
             tapNext = 0;

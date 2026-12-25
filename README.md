@@ -18,7 +18,7 @@ All four can run at the same time.
 3. Tap **Show the panel over the game** and open Roblox.
 4. On the panel tap **Set positions**. Drag **H** to the bunker skill, **J** to the joystick and **J→** to where the thumb should go.
 5. Drag **E** onto the Enter Bunker button. Its little window must be on plain green, not on a letter, and on a part of the button that **Revive** never covers. While **Enter Bunker** is showing, tap **Pick color**. Then tap **Done**.
-6. Turn on Hold, Walk and Enter. Android asks for screen capture the first time you turn Enter on.
+6. Turn on Hold, Walk and Enter. Android asks for screen capture the first time you turn Enter on. The panel hides until you answer. **A single app > Roblox** is best, because then the panel is never in the picture.
 
 **Check it once when you die:** Enter only knows the color under E. If Revive also covers that spot, it gets tapped too.
 
