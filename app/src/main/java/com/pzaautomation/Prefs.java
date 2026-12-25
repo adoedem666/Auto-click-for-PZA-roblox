@@ -43,13 +43,26 @@ public final class Prefs {
     /** One-time changes after an update. */
     private static void migrate(SharedPreferences sp) {
         int from = sp.getInt(SCHEMA, 0);
-        if (from >= 16) return;
-        SharedPreferences.Editor e = sp.edit().putInt(SCHEMA, 16);
+        if (from >= 17) return;
+        SharedPreferences.Editor e = sp.edit().putInt(SCHEMA, 17);
         // Up to 1.13 the app turned Long press mode on by itself after Android "cut" the hold 3 times. Those cuts came
         // from a bug in the app (fixed in 1.14), so go back to the normal mode once.
         if (from < 14) e.putBoolean(LONG_MODE, false);
-        // Up to 1.15 Enter compared the text in a yellow box with saved samples. Now it watches the colour of one spot (E).
-        // Start E on the left part of the old box, which was around the button.
+        if (from < 16) toSpot(sp, e);
+        // In 1.18 R was next to the Enter button. Now it belongs on Give up.
+        int sw = sp.getInt(REVIVE_SW, 0), sh = sp.getInt(REVIVE_SH, 0);
+        if (sw > 0 && sh > 0) {
+            e.putInt(pk(REVIVE, "x", 0), Math.round(sw * R_X)).putInt(pk(REVIVE, "y", 0), Math.round(sh * R_Y));
+        }
+        e.remove(pk(REVIVE, "mx", 0)).remove(pk(REVIVE, "my", 0));
+        e.apply();
+    }
+
+    /**
+     * Up to 1.15 Enter compared the text in a yellow box with saved samples. Now it watches the colour of one spot (E).
+     * E starts on the left part of the old box, which was around the button.
+     */
+    private static void toSpot(SharedPreferences sp, SharedPreferences.Editor e) {
         int w = sp.getInt("box_w", 0), h = sp.getInt("box_h", 0);
         if (w >= 10 && h >= 10 && !sp.contains(pk(ENTER, "x", 0))) {
             e.putInt(pk(ENTER, "x", 0), sp.getInt("box_x", 0) + w / 4)
@@ -62,7 +75,6 @@ public final class Prefs {
             e.remove(old);
         }
         e.remove(RETRY_MS); // it means something else now: starts at 0.6 s again
-        e.apply();
     }
 
     // ------------------------------------------------------------------ Enter
@@ -96,11 +108,19 @@ public final class Prefs {
     }
 
     /**
-     * R (optional): a spot where only the bigger Revive button is, right next to the Enter button. When E and R show the
-     * colour, it is Revive and isn't tapped. Its count is 0 (off) or 1.
+     * R (optional): a spot on the grey Give up button, which only shows together with Revive. When E shows its colour and R
+     * shows this grey, it is Revive: nothing is tapped. Its count is 0 (off) or 1.
      */
     public static final String REVIVE = "revive";
     public static final String REVIVE_SW = "revive_sw", REVIVE_SH = "revive_sh";
+
+    /** The grey of the Give up button (0xRRGGBB). It can be picked again if the game ever changes it. */
+    public static final String REVIVE_COLOR = "revive_color";
+    private static final int D_REVIVE_COLOR = 0x485369;
+    /** Where R starts: on Give up, left of its text (part of the screen width and height). */
+    public static final float R_X = 0.448f, R_Y = 0.875f;
+
+    public static int reviveColor(SharedPreferences sp) { return sp.getInt(REVIVE_COLOR, D_REVIVE_COLOR); }
 
     /** Where R is (screen coordinates), or null when it is off or hasn't been placed. */
     public static int[] reviveSpot(SharedPreferences sp) {

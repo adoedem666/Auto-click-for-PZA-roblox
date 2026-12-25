@@ -316,7 +316,7 @@ final class TouchEngine {
 
     /** The fingers that should be down right now: {x, y, slide to x, slide to y}. */
     private int[][] wanted(Cfg c) {
-        if (State.now() < State.pausedUntil || panelTouched() || asking) return NONE;
+        if (State.now() < State.pausedUntil || panelTouched() || asking || State.reviveShowing) return NONE;
         boolean hold = State.holdOn && c.hold.length > 0;
         boolean walk = State.walkOn && c.walk != null;
         if (c == wantedCfg && hold == wantedHold && walk == wantedWalk) return wantedLast;
@@ -408,7 +408,7 @@ final class TouchEngine {
     private boolean tapWasOn = false;
 
     private boolean tapping(Cfg c) {
-        boolean on = State.tapOn && c.taps.length > 0 && !panelTouched() && !asking;
+        boolean on = State.tapOn && c.taps.length > 0 && !panelTouched() && !asking && !State.reviveShowing;
         if (on && !tapWasOn) {
             tapDue = State.now();
             tapNext = 0;

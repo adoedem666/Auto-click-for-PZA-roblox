@@ -20,9 +20,9 @@ All four can run at the same time.
 5. Drag **E** onto the Enter Bunker button. Its little window must be on plain green, not on a letter. While **Enter Bunker** is showing, tap **Pick color**. Then tap **Done**.
 6. Turn on Hold, Walk and Enter. Android asks for screen capture the first time you turn Enter on. The panel hides until you answer. **A single app > Roblox** is best, because then the panel is never in the picture.
 
-**Revive:** Enter only knows the color under E, so it also taps Revive when that button covers E. To stop that, turn on **R** in Set positions while Revive is showing, and put it where only Revive is green: right next to the Enter button, but still inside Revive. When E and R both show the color, nothing is tapped. R must not touch the Enter button, or Enter never taps.
+**Revive:** Revive has the same green in the same place as Enter Bunker, so E alone can't tell them apart. Turn on **R** in Set positions and put it on the plain grey of the **Give up** button, which only shows together with Revive (R starts there, and the grey is already set). While R sees that grey, Enter is never tapped, and Hold, Walk and Tap wait until Revive is gone. This works while Enter is on.
 
-Keep the panel off E and R while playing, otherwise the taps land on the panel.
+Keep the panel off E and R while playing: taps on E would land on the panel, and R could not see Give up.
 
 The Set positions window can be folded with **—**, so you can see the game while you drag the markers.
 

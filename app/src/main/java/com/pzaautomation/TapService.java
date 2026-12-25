@@ -168,8 +168,9 @@ public class TapService extends AccessibilityService {
         updatePanel();
     }
 
-    /** Pick the colour that is under E right now. */
-    private void pickColor() {
+    /** Pick the colour that is under E (or R) right now. */
+    private void pickColor(boolean forR) {
+        CaptureService.pickForR = forR;
         CaptureService.pickReq = true;
         State.wake();
         if (!State.capturing) {
@@ -916,7 +917,7 @@ public class TapService extends AccessibilityService {
         return val;
     }
 
-    private TextView tbPick, tbHint, tbRevive;
+    private TextView tbPick, tbHint, tbRevive, tbPickR;
     /** Set positions is folded to its title line. */
     private boolean tbFolded = false;
     private WindowManager.LayoutParams toolbarLp;
@@ -981,26 +982,20 @@ public class TapService extends AccessibilityService {
         body.addView(div, divLp);
 
         // Enter: one marker, and the color that means "tap now"
-        LinearLayout er = row();
-        View dot = new View(this);
-        GradientDrawable dd = new GradientDrawable();
-        dd.setShape(GradientDrawable.OVAL);
-        dd.setColor(ENTER_UI | 0xFF000000);
-        dot.setBackground(dd);
-        LinearLayout.LayoutParams dl = new LinearLayout.LayoutParams(dp(12), dp(12));
-        dl.rightMargin = dp(8);
-        er.addView(dot, dl);
-        er.addView(nameAndHint("Enter (E)", "Taps when your color shows"),
-                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        tbPick = chip("Pick color", 13, BTN, Color.WHITE);
-        tbPick.setMinHeight(dp(44));
-        tbPick.setPadding(dp(12), 0, dp(12), 0);
-        tbPick.setCompoundDrawablePadding(dp(8));
-        tbPick.setOnClickListener(v -> { haptic(v); pickColorFromEdit(); });
-        er.addView(tbPick, wrap(6));
-        body.addView(er, fill(10));
-
-        tbRevive = countRow(body, "Revive (R)", "No tap while R shows it too", Prefs.REVIVE, REVIVE_UI);
+        tbPick = pickChip(false);
+        colorRow(body, "Enter (E)", "Taps when your color shows", ENTER_UI).addView(tbPick, wrap(6));
+        // Revive: optional, a marker on Give up
+        boolean rOn = Prefs.count(Prefs.get(this), Prefs.REVIVE) > 0;
+        LinearLayout rr = colorRow(body, "Revive (R)", "Goes on Give up", REVIVE_UI);
+        tbRevive = chip(rOn ? "On" : "Off", 13, rOn ? BTN_GREEN : BTN, Color.WHITE);
+        tbRevive.setMinHeight(dp(44));
+        tbRevive.setMinWidth(dp(50));
+        tbRevive.setBackground(rounded(rOn ? BTN_GREEN : BTN, 10));
+        tbRevive.setContentDescription(rOn ? "Turn R off" : "Turn R on");
+        tbRevive.setOnClickListener(v -> { haptic(v); switchRevive(); });
+        rr.addView(tbRevive, wrap(6));
+        tbPickR = pickChip(true);
+        if (rOn) rr.addView(tbPickR, wrap(6));
 
         tbHint = text(11, 0xFFA8A8A8, false);
         body.addView(tbHint, fill(8));
@@ -1030,42 +1025,31 @@ public class TapService extends AccessibilityService {
         tbHold.setText(String.valueOf(Prefs.count(sp, Prefs.HOLD)));
         tbTap.setText(String.valueOf(Prefs.count(sp, Prefs.TAP)));
         tbWalk.setText(Prefs.count(sp, Prefs.WALK) > 0 ? "on" : "off");
-        boolean r = Prefs.count(sp, Prefs.REVIVE) > 0;
-        tbRevive.setText(r ? "on" : "off");
         int color = Prefs.enterColor(sp);
-        tbPick.setText(color < 0 ? "Pick color" : "Pick again");
-        tbPick.setContentDescription(color < 0 ? "Pick color. No color saved yet"
-                : "Pick again. Saved color: " + CaptureService.hex(color));
-        GradientDrawable swatch = null;
-        if (color >= 0) {
-            swatch = new GradientDrawable();
-            swatch.setColor(0xFF000000 | color);
-            swatch.setCornerRadius(dp(4));
-            swatch.setStroke(dp(1), Color.WHITE);
-            swatch.setSize(dp(20), dp(20));
-        }
-        tbPick.setCompoundDrawablesWithIntrinsicBounds(swatch, null, null, null);
+        showColor(tbPick, color);
+        showColor(tbPickR, Prefs.reviveColor(sp));
         // short, so the window covers as little of the game as possible: the steps are only shown until they are done
         tbHint.setText(color < 0
                 ? "1. Drag E so its little window is on plain green of the Enter Bunker button, not on a letter.\n"
                 + "2. While Enter Bunker is showing, tap Pick color.\nIn the way? Fold this window with \u2014."
-                : r ? "Put R where only Revive is green: right next to the Enter button, but still inside Revive. "
-                + "In the way? Fold this window with \u2014."
-                : "Does Revive cover E too? Turn on R while Revive is showing. In the way? Fold this window with \u2014.");
+                : Prefs.count(sp, Prefs.REVIVE) > 0
+                ? "R goes on the plain grey of the Give up button that shows with Revive, not on a letter. Its color is set "
+                + "already. In the way? Fold this window with \u2014."
+                : "Revive gets tapped too? Turn on R. In the way? Fold this window with \u2014.");
     }
 
     /**
      * Pick color in Set positions. The markers and the toolbar are hidden first, so the app doesn't pick its own colors,
      * and come back when the color has been picked.
      */
-    private void pickColorFromEdit() {
+    private void pickColorFromEdit(boolean forR) {
         if (picking || !markersVisible) return;
         picking = true;
-        hideMarkers(); // also saves E, so the color is picked where it is now
+        hideMarkers(); // also saves the markers, so the color is picked where it is now
         hideToolbar();
         main.postDelayed(() -> {
             boolean wasCapturing = State.capturing;
-            pickColor();
+            pickColor(forR);
             // no screen capture yet: wait for the answer to Android's question
             final long until = State.now() + (wasCapturing ? 6000 : 60000);
             main.postDelayed(new Runnable() {
@@ -1093,6 +1077,67 @@ public class TapService extends AccessibilityService {
         toolbar = null;
     }
 
+    /** A row with a dot, a name and a hint. The buttons are added by the caller. */
+    private LinearLayout colorRow(LinearLayout parent, String name, String hint, int color) {
+        LinearLayout r = row();
+        View dot = new View(this);
+        GradientDrawable dd = new GradientDrawable();
+        dd.setShape(GradientDrawable.OVAL);
+        dd.setColor(color | 0xFF000000);
+        dot.setBackground(dd);
+        LinearLayout.LayoutParams dl = new LinearLayout.LayoutParams(dp(12), dp(12));
+        dl.rightMargin = dp(8);
+        r.addView(dot, dl);
+        r.addView(nameAndHint(name, hint), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        parent.addView(r, fill(10));
+        return r;
+    }
+
+    private TextView pickChip(boolean forR) {
+        TextView b = chip("Pick color", 13, BTN, Color.WHITE);
+        b.setMinHeight(dp(44));
+        b.setPadding(dp(12), 0, dp(12), 0);
+        b.setCompoundDrawablePadding(dp(8));
+        b.setOnClickListener(v -> { haptic(v); pickColorFromEdit(forR); });
+        return b;
+    }
+
+    private void showColor(TextView b, int color) {
+        b.setText(color < 0 ? "Pick color" : "Pick again");
+        b.setContentDescription(color < 0 ? "Pick color. No color saved yet"
+                : "Pick again. Saved color: " + CaptureService.hex(color));
+        GradientDrawable swatch = null;
+        if (color >= 0) {
+            swatch = new GradientDrawable();
+            swatch.setColor(0xFF000000 | color);
+            swatch.setCornerRadius(dp(4));
+            swatch.setStroke(dp(1), Color.WHITE);
+            swatch.setSize(dp(20), dp(20));
+        }
+        b.setCompoundDrawablesWithIntrinsicBounds(swatch, null, null, null);
+    }
+
+    /** R on or off. Turning it off also forgets its place and color, so it starts on Give up again. */
+    private void switchRevive() {
+        SharedPreferences sp = Prefs.get(this);
+        boolean on = Prefs.count(sp, Prefs.REVIVE) > 0;
+        hideMarkers(); // saves them, so this comes first
+        SharedPreferences.Editor e = sp.edit().putInt(Prefs.countKey(Prefs.REVIVE), on ? 0 : 1);
+        if (on) {
+            for (String f : new String[] { "x", "y", "mx", "my" }) e.remove(Prefs.pk(Prefs.REVIVE, f, 0));
+            e.remove(Prefs.REVIVE_COLOR);
+        }
+        e.apply();
+        rebuildEdit();
+    }
+
+    private void rebuildEdit() {
+        showMarkers();
+        // keep the toolbar above the markers
+        hideToolbar();
+        showToolbar();
+    }
+
     private void stepCount(String kind, int dir) {
         SharedPreferences sp = Prefs.get(this);
         int before = Prefs.count(sp, kind);
@@ -1104,10 +1149,7 @@ public class TapService extends AccessibilityService {
         }
         hideMarkers();
         sp.edit().putInt(Prefs.countKey(kind), after).apply();
-        showMarkers();
-        // keep the toolbar above the markers
-        hideToolbar();
-        showToolbar();
+        rebuildEdit();
     }
 
     private TextView makeMarker(String label, int color, float sp) {
@@ -1197,9 +1239,9 @@ public class TapService extends AccessibilityService {
         int[] spot = Prefs.enterSpot(sp);
         boolean known = spot != null && sp.getInt(Prefs.ENTER_SW, -1) == real.x && sp.getInt(Prefs.ENTER_SH, -1) == real.y;
         int ex = known ? spot[0] : real.x * 2 / 5, ey = known ? spot[1] : real.y * 3 / 4;
-        if (Prefs.count(sp, Prefs.REVIVE) > 0) { // starts to the left of E
-            addMarker(sp, new SpotMarker("R", REVIVE_UI, "where only the Revive button is"), Prefs.REVIVE, 0,
-                    ex - dp(60) - size / 2, ey - size / 2, size);
+        if (Prefs.count(sp, Prefs.REVIVE) > 0) {
+            addMarker(sp, new SpotMarker("R", REVIVE_UI, "the spot on the Give up button"), Prefs.REVIVE, 0,
+                    Math.round(real.x * Prefs.R_X) - size / 2, Math.round(real.y * Prefs.R_Y) - size / 2, size);
         }
         addMarker(sp, new SpotMarker("E", ENTER_UI, "the spot on the Enter Bunker button"), Prefs.ENTER, 0,
                 ex - size / 2, ey - size / 2, size);

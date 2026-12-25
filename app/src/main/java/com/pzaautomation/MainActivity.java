@@ -262,8 +262,8 @@ public class MainActivity extends Activity {
         root.addView(list, fillLp(12));
 
         spotSection = section(list, "What E sees", "", false);
-        text(spotSection.body, "Use this to check that E is in the right place. The white square is the spot under E, the red one "
-                + "is R (if you use it). The picture updates every second while Enter is on.", 12, SUB, false);
+        text(spotSection.body, "Use this to check that E is in the right place. The white square is the spot that is watched. "
+                + "The picture updates every second while Enter is on.", 12, SUB, false);
         spotImage = new ImageView(this);
         spotImage.setAdjustViewBounds(true);
         spotImage.setMaxHeight(dp(140));
@@ -304,10 +304,10 @@ public class MainActivity extends Activity {
                         + "3. Drag E onto the Enter Bunker button: its little window on plain green, not on a "
                         + "letter. Tap Pick color while Enter Bunker is showing.\n"
                         + "4. Tap Done, then turn on Hold, Walk and Enter." },
-                { "Enter and Revive", "Enter only knows the color under E, so it also taps Revive when that covers E. To stop "
-                        + "that, turn on R in Set positions while Revive is showing, and put it where only Revive is green: right "
-                        + "next to the Enter button, but still inside Revive. When E and R both show the color, nothing is "
-                        + "tapped. R must not touch the Enter button, or Enter never taps." },
+                { "Enter and Revive", "Revive has the same green in the same place as Enter Bunker, so E alone can't tell them "
+                        + "apart. Turn on R in Set positions and put it on the plain grey of the Give up button, which only "
+                        + "shows together with Revive. While R sees that grey, Enter is never tapped, and Hold, Walk and Tap "
+                        + "wait until Revive is gone. This works while Enter is on." },
                 { "Panel", "Tap a card to turn it on or off. Green is running, orange is on but can't work right now, grey is "
                         + "off. \u2014 shrinks the panel to a small bar, the round \u2304 button opens it again, \u283F drags "
                         + "it, and \u2715 stops everything." },
@@ -456,7 +456,7 @@ public class MainActivity extends Activity {
         setIf(spotLine, !placed ? "\u2717 E isn't placed yet. On the panel: Set positions, then drag E onto Enter Bunker"
                 : color < 0 ? "\u2717 No color yet, so Enter can't work. On the panel: Set positions > Pick color"
                 : Prefs.reviveSpot(sp) == null ? "\u2713 Taps when E shows this color"
-                : "\u2713 Taps when E shows this color and R doesn't");
+                : "\u2713 Taps when E shows this color, but never on Revive (R is on)");
         spotLine.setTextColor(placed && color >= 0 ? GREEN_T : ORANGE_T);
         if (color != shownColor) {
             shownColor = color;
@@ -487,9 +487,9 @@ public class MainActivity extends Activity {
         } else {
             seen = State.spotPct >= CaptureService.NEED_PCT ? "Your color is there" : "Your color isn't there";
             int r = State.revivePct;
-            if (r >= CaptureService.NEED_PCT && State.spotPct >= CaptureService.NEED_PCT) seen = "Revive: E and R have your color";
+            if (r >= CaptureService.NEED_R && State.spotPct >= CaptureService.NEED_PCT) seen = "This is Revive";
             setIf(spotInfo, "E: " + State.spotPct + "% of the spot has your color (needs " + CaptureService.NEED_PCT + "%)"
-                    + (r < 0 ? "" : "\nR: " + r + "%") + "\n\u2192 " + seen);
+                    + (r < 0 ? "" : "\nR: " + r + "% has the grey of Give up (needs " + CaptureService.NEED_R + "%)") + "\n\u2192 " + seen);
         }
         setIf(spotSection.sub, seen);
         if (spotSection.open) {
