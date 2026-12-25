@@ -28,13 +28,16 @@ public final class State {
     public static volatile int tapCount = 0;
 
     // ------------------------------------------------------------------ Enter
-    public static final int E_LOOKING = 0, E_NO_SPOT = 1, E_NO_COLOR = 2, E_TAPPED = 3, E_STUCK = 4;
+    public static final int E_LOOKING = 0, E_NO_SPOT = 1, E_NO_COLOR = 2, E_TAPPED = 3, E_STUCK = 4,
+            E_NO_R = 5, E_REVIVE = 6, E_R_WRONG = 7;
     public static volatile int enterPhase = E_LOOKING;
     public static volatile int enterTaps = 0;
     /** Screen capture is running. */
     public static volatile boolean capturing = false;
     /** How much of the spot under E has the picked colour (percent). */
     public static volatile int spotPct = 0;
+    /** The same for the spot under R, -1 = R is off. */
+    public static volatile int revivePct = -1;
 
     /** Latest picture of the spot and what is around it, only made while someone looks at it. */
     public static volatile Bitmap spotPreview = null;

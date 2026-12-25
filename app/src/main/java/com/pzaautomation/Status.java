@@ -57,6 +57,12 @@ final class Status {
                 return new Status(WAIT, "Place E again", "E isn't placed for this screen direction (Set positions)");
             case State.E_NO_COLOR:
                 return new Status(WAIT, "No color picked", "Needs a color: Set positions > Pick color");
+            case State.E_NO_R:
+                return new Status(WAIT, "Place R again", "R isn't placed for this screen direction (Set positions)");
+            case State.E_REVIVE:
+                return new Status(ON, "Revive, no tap", "Revive is showing, so nothing is tapped. If it is Enter Bunker, move R off the button");
+            case State.E_R_WRONG:
+                return new Status(WAIT, "Move R", "R is on something green that isn't Revive. Move it (Set positions)");
             case State.E_TAPPED:
                 return new Status(ON, "Tapped" + taps, "Tapped, waiting until the color is gone" + taps);
             case State.E_STUCK:

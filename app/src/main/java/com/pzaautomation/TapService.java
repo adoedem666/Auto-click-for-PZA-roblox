@@ -54,7 +54,8 @@ public class TapService extends AccessibilityService {
     private static final int TXT_SEC = 0xFFB0B0B0, TXT_HINT = 0xFF9A9A9A, PILL_OFF_TXT = 0xFFBDBDBD;
     /** Text on a card: light green (running), cream (waiting). */
     private static final int ST_ON = 0xFFE3F1E4, ST_WAIT = 0xFFFBE9D6;
-    private static final int HOLD_COLOR = 0xCC8E24AA, TAP_COLOR = 0xCC1E88E5, WALK_COLOR = 0xCC00897B, ENTER_UI = 0xE0A65F00;
+    private static final int HOLD_COLOR = 0xCC8E24AA, TAP_COLOR = 0xCC1E88E5, WALK_COLOR = 0xCC00897B,
+            ENTER_UI = 0xE0A65F00, REVIVE_UI = 0xE0B71C1C;
 
     private WindowManager wm;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -869,6 +870,7 @@ public class TapService extends AccessibilityService {
             try { wm.removeView(panel); } catch (Exception ignored) { }
             panelHiddenForEdit = true;
         }
+        tbFolded = false;
         showMarkers();
         showToolbar();
     }
@@ -914,7 +916,9 @@ public class TapService extends AccessibilityService {
         return val;
     }
 
-    private TextView tbPick, tbHint;
+    private TextView tbPick, tbHint, tbRevive;
+    /** Set positions is folded to its title line. */
+    private boolean tbFolded = false;
     private WindowManager.LayoutParams toolbarLp;
     /** Where the toolbar was dragged to (it is rebuilt when a count changes). -1 = not dragged yet. */
     private int tbX = -1, tbY = -1;
@@ -935,13 +939,17 @@ public class TapService extends AccessibilityService {
         tt.setMinHeight(dp(44));
         tt.setGravity(Gravity.CENTER_VERTICAL);
         tt.setPadding(0, 0, dp(10), 0);
+        TextView fold = chip("", 16, BTN, Color.WHITE);
+        fold.setMinHeight(dp(44));
+        fold.setMinWidth(dp(44));
         TextView done = chip("Done", 14, BTN_GREEN, Color.WHITE);
         done.setMinHeight(dp(44));
         done.setPadding(dp(18), 0, dp(18), 0);
         done.setBackground(rounded(BTN_GREEN, 10));
         done.setOnClickListener(v -> { haptic(v); endEdit(); });
         r1.addView(tt, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        r1.addView(done, wrap(10));
+        r1.addView(fold, wrap(10));
+        r1.addView(done, wrap(6));
         toolbar.addView(r1);
 
         // the rest scrolls, so nothing is cut off on a short landscape screen
@@ -951,6 +959,16 @@ public class TapService extends AccessibilityService {
         scroll.addView(body, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         toolbar.addView(scroll, fill(2));
+        // folded = only this title line, so you can see the game while you drag the markers
+        final LinearLayout box = toolbar;
+        Runnable showFold = () -> {
+            scroll.setVisibility(tbFolded ? View.GONE : View.VISIBLE);
+            box.setPadding(dp(12), dp(8), dp(12), dp(tbFolded ? 8 : 12));
+            fold.setText(tbFolded ? "\u25BE" : "\u2014");
+            fold.setContentDescription(tbFolded ? "Unfold this window" : "Fold this window");
+        };
+        fold.setOnClickListener(v -> { haptic(v); tbFolded = !tbFolded; showFold.run(); });
+        showFold.run();
 
         tbHold = countRow(body, "Hold points (H)", "Stay pressed, like the bunker skill", Prefs.HOLD, HOLD_COLOR);
         tbTap = countRow(body, "Tap points (T)", "Tapped again and again", Prefs.TAP, TAP_COLOR);
@@ -982,6 +1000,8 @@ public class TapService extends AccessibilityService {
         er.addView(tbPick, wrap(6));
         body.addView(er, fill(10));
 
+        tbRevive = countRow(body, "Revive (R)", "No tap while R shows it too", Prefs.REVIVE, REVIVE_UI);
+
         tbHint = text(11, 0xFFA8A8A8, false);
         body.addView(tbHint, fill(8));
 
@@ -1009,7 +1029,9 @@ public class TapService extends AccessibilityService {
         SharedPreferences sp = Prefs.get(this);
         tbHold.setText(String.valueOf(Prefs.count(sp, Prefs.HOLD)));
         tbTap.setText(String.valueOf(Prefs.count(sp, Prefs.TAP)));
-        tbWalk.setText(Prefs.count(sp, Prefs.WALK) > 0 ? "on" : "0");
+        tbWalk.setText(Prefs.count(sp, Prefs.WALK) > 0 ? "on" : "off");
+        boolean r = Prefs.count(sp, Prefs.REVIVE) > 0;
+        tbRevive.setText(r ? "on" : "off");
         int color = Prefs.enterColor(sp);
         tbPick.setText(color < 0 ? "Pick color" : "Pick again");
         tbPick.setContentDescription(color < 0 ? "Pick color. No color saved yet"
@@ -1025,9 +1047,11 @@ public class TapService extends AccessibilityService {
         tbPick.setCompoundDrawablesWithIntrinsicBounds(swatch, null, null, null);
         // short, so the window covers as little of the game as possible: the steps are only shown until they are done
         tbHint.setText(color < 0
-                ? "1. Drag E so its little window is on plain green of the Enter Bunker button, not on a letter, and where Revive "
-                + "never shows up.\n2. While Enter Bunker is showing, tap Pick color.\nIn the way? Drag this window by \u283F."
-                : "In the way? Drag this window by \u283F. While playing, keep the panel off E.");
+                ? "1. Drag E so its little window is on plain green of the Enter Bunker button, not on a letter.\n"
+                + "2. While Enter Bunker is showing, tap Pick color.\nIn the way? Fold this window with \u2014."
+                : r ? "Put R where only Revive is green: right next to the Enter button, but still inside Revive. "
+                + "In the way? Fold this window with \u2014."
+                : "Does Revive cover E too? Turn on R while Revive is showing. In the way? Fold this window with \u2014.");
     }
 
     /**
@@ -1074,7 +1098,8 @@ public class TapService extends AccessibilityService {
         int before = Prefs.count(sp, kind);
         int after = Math.max(0, Math.min(Prefs.max(kind), before + dir));
         if (after == before) {
-            toast(dir > 0 ? "The most you can have is " + Prefs.max(kind) + "." : "Already 0, so this isn't used.");
+            toast(Prefs.max(kind) == 1 ? (dir > 0 ? "It is on already." : "It is off already.")
+                    : dir > 0 ? "The most you can have is " + Prefs.max(kind) + "." : "Already 0, so this isn't used.");
             return;
         }
         hideMarkers();
@@ -1101,19 +1126,24 @@ public class TapService extends AccessibilityService {
     }
 
     /**
-     * E: a ring like the other markers, but with a little window in the middle, because it matters exactly what is under
-     * it. The window is about as big as the spot that is watched.
+     * E and R: a ring like the other markers, but with a little window in the middle, because it matters exactly what is
+     * under it. The window is about as big as the spot that is watched.
      */
     private final class SpotMarker extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path ring = new Path();
 
-        SpotMarker() {
+        private final String letter;
+        private final int color;
+
+        SpotMarker(String letter, int color, String what) {
             super(TapService.this);
+            this.letter = letter;
+            this.color = color;
             paint.setTypeface(Typeface.DEFAULT_BOLD);
             paint.setTextAlign(Paint.Align.CENTER);
             paint.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 12, getResources().getDisplayMetrics()));
-            setContentDescription("E: the spot on the Enter Bunker button");
+            setContentDescription(letter + ": " + what);
         }
 
         @Override
@@ -1124,7 +1154,7 @@ public class TapService extends AccessibilityService {
             ring.addCircle(m, m, out, Path.Direction.CW);
             ring.addCircle(m, m, in, Path.Direction.CW);
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(ENTER_UI);
+            paint.setColor(color);
             canvas.drawPath(ring, paint);
             paint.setStyle(Paint.Style.STROKE);
             paint.setColor(Color.WHITE);
@@ -1134,7 +1164,7 @@ public class TapService extends AccessibilityService {
             canvas.drawCircle(m, m, in, paint);
             paint.setStyle(Paint.Style.FILL);
             // the letter in the middle of the ring, above the window
-            canvas.drawText("E", m, (line + m - in) / 2 - (paint.ascent() + paint.descent()) / 2, paint);
+            canvas.drawText(letter, m, (line + m - in) / 2 - (paint.ascent() + paint.descent()) / 2, paint);
         }
     }
 
@@ -1162,12 +1192,17 @@ public class TapService extends AccessibilityService {
         SharedPreferences sp = Prefs.get(this);
         Point real = realSize();
         int size = dp(50);
-        // E first, so it lies under the others. Default: the old place of the yellow box (after the update to 1.16), or the
-        // bottom centre, where the Enter Bunker button usually appears
+        // R and E first, so they lie under the others. Default for E: the old place of the yellow box (after the update to
+        // 1.16), or the bottom centre, where the Enter Bunker button usually appears
         int[] spot = Prefs.enterSpot(sp);
         boolean known = spot != null && sp.getInt(Prefs.ENTER_SW, -1) == real.x && sp.getInt(Prefs.ENTER_SH, -1) == real.y;
-        addMarker(sp, new SpotMarker(), Prefs.ENTER, 0, (known ? spot[0] : real.x * 2 / 5) - size / 2,
-                (known ? spot[1] : real.y * 3 / 4) - size / 2, size);
+        int ex = known ? spot[0] : real.x * 2 / 5, ey = known ? spot[1] : real.y * 3 / 4;
+        if (Prefs.count(sp, Prefs.REVIVE) > 0) { // starts to the left of E
+            addMarker(sp, new SpotMarker("R", REVIVE_UI, "where only the Revive button is"), Prefs.REVIVE, 0,
+                    ex - dp(60) - size / 2, ey - size / 2, size);
+        }
+        addMarker(sp, new SpotMarker("E", ENTER_UI, "the spot on the Enter Bunker button"), Prefs.ENTER, 0,
+                ex - size / 2, ey - size / 2, size);
         for (int i = 0; i < Prefs.count(sp, Prefs.HOLD); i++) {
             addMarker(sp, Prefs.HOLD, i, "H" + (i + 1), HOLD_COLOR,
                     real.x / 4 + i * (size + dp(10)), real.y / 2, size);
@@ -1204,6 +1239,9 @@ public class TapService extends AccessibilityService {
         if (Prefs.ENTER.equals(mk.kind)) {
             Point real = realSize();
             e.putInt(Prefs.ENTER_SW, real.x).putInt(Prefs.ENTER_SH, real.y);
+        } else if (Prefs.REVIVE.equals(mk.kind)) {
+            Point real = realSize();
+            e.putInt(Prefs.REVIVE_SW, real.x).putInt(Prefs.REVIVE_SH, real.y);
         }
         e.putInt(Prefs.pk(mk.kind, "x", mk.idx), loc[0] + m.getWidth() / 2)
                 .putInt(Prefs.pk(mk.kind, "y", mk.idx), loc[1] + m.getHeight() / 2)

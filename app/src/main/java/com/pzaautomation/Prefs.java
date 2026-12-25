@@ -95,6 +95,19 @@ public final class Prefs {
         return x < 0 || y < 0 ? null : new int[] { x, y };
     }
 
+    /**
+     * R (optional): a spot where only the bigger Revive button is, right next to the Enter button. When E and R show the
+     * colour, it is Revive and isn't tapped. Its count is 0 (off) or 1.
+     */
+    public static final String REVIVE = "revive";
+    public static final String REVIVE_SW = "revive_sw", REVIVE_SH = "revive_sh";
+
+    /** Where R is (screen coordinates), or null when it is off or hasn't been placed. */
+    public static int[] reviveSpot(SharedPreferences sp) {
+        List<int[]> p = points(sp, REVIVE);
+        return p.isEmpty() ? null : p.get(0);
+    }
+
     /** The picked colour (0xRRGGBB), or -1 when none was picked. */
     public static int enterColor(SharedPreferences sp) { return sp.getInt(ENTER_COLOR, -1); }
 
@@ -125,11 +138,13 @@ public final class Prefs {
 
     public static String countKey(String kind) { return kind + "_count"; }
 
-    /** The joystick is one thing (two markers: J and J→), so its count is 0 or 1. */
-    public static int max(String kind) { return WALK.equals(kind) ? 1 : MAX_POINTS; }
+    /** On or off: the joystick (one thing with two markers, J and J→) and R. */
+    private static boolean single(String kind) { return WALK.equals(kind) || REVIVE.equals(kind); }
+
+    public static int max(String kind) { return single(kind) ? 1 : MAX_POINTS; }
 
     public static int count(SharedPreferences sp, String kind) {
-        return Math.max(0, Math.min(max(kind), sp.getInt(countKey(kind), WALK.equals(kind) ? 0 : 1)));
+        return Math.max(0, Math.min(max(kind), sp.getInt(countKey(kind), single(kind) ? 0 : 1)));
     }
 
     /** The points that have been placed (screen coordinates). */

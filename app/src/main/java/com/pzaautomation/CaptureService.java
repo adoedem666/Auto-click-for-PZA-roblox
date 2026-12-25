@@ -34,7 +34,8 @@ import java.util.Locale;
 /**
  * Watches one small spot of the screen (under the marker E, on the Enter Bunker button) through a small screen capture
  * and has it tapped when it shows the picked colour. It knows nothing about text, Revive or Exit: E has to be on a part of
- * the button that Revive never covers.
+ * the button. When the bigger Revive button covers that spot as well, a second marker R tells them apart: it is where only
+ * Revive is, so when both show the colour nothing is tapped.
  *
  * The colour shows up -> tap ONCE, at once.
  * The colour is gone  -> (it turned into Exit, or the bunker broke) ready for the next one.
@@ -72,6 +73,8 @@ public class CaptureService extends Service {
      * pressed button moving, or an effect in front of it.
      */
     private static final int AFTER_TAP_MS = 200;
+    /** After Revive: E alone shows the colour for this long, so it is Enter now (ms). */
+    private static final int REVIVE_OVER_MS = 600;
     /** After this many taps in a row without one picture that doesn't show the colour, E is probably not on the button. */
     private static final int STUCK_TAPS = 5, STUCK_RETRY_MS = 2000;
     /** Size of the spot (dp). The marker E has a window of about this size. */
@@ -325,8 +328,10 @@ public class CaptureService extends Service {
         int version;
         int checkMs, retryMs, tapMs, color;
         boolean flip;
-        int[] spot; // {x, y} on the screen, null = not placed
+        int[] spot; // E: {x, y} on the screen, null = not placed
         int spotSW, spotSH;
+        int[] revive; // R, null = off
+        int reviveSW, reviveSH;
     }
 
     private Cfg cfg;
@@ -346,19 +351,26 @@ public class CaptureService extends Service {
         c.spot = Prefs.enterSpot(sp);
         c.spotSW = sp.getInt(Prefs.ENTER_SW, -1);
         c.spotSH = sp.getInt(Prefs.ENTER_SH, -1);
+        c.revive = Prefs.reviveSpot(sp);
+        c.reviveSW = sp.getInt(Prefs.REVIVE_SW, -1);
+        c.reviveSH = sp.getInt(Prefs.REVIVE_SH, -1);
         cfg = c;
         return c;
     }
 
     // ------------------------------------------------------------------ the spot under E
 
-    private final Rect spotRect = new Rect(); // reused (engine thread only)
+    private final Rect spotRect = new Rect(), reviveRect = new Rect(); // reused (engine thread only)
 
-    /** The spot in the capture, or null when E isn't placed for this screen size and direction. */
-    private Rect spotInCapture(Cfg c) {
-        if (c.spot == null || c.spotSW != realW || c.spotSH != realH) return null;
-        int x = Math.round((c.spot[0] + 0.5f) * capW / realW - 0.5f), y = Math.round((c.spot[1] + 0.5f) * capH / realH - 0.5f);
-        Rect r = spotRect;
+    /** The spot under E in the capture, or null when E isn't placed for this screen size and direction. */
+    private Rect spotInCapture(Cfg c) { return inCapture(c.spot, c.spotSW, c.spotSH, spotRect); }
+
+    /** The same for R (null as well when R is off). */
+    private Rect reviveInCapture(Cfg c) { return inCapture(c.revive, c.reviveSW, c.reviveSH, reviveRect); }
+
+    private Rect inCapture(int[] at, int sw, int sh, Rect r) {
+        if (at == null || sw != realW || sh != realH) return null;
+        int x = Math.round((at[0] + 0.5f) * capW / realW - 0.5f), y = Math.round((at[1] + 0.5f) * capH / realH - 0.5f);
         r.set(x - spotHalf, y - spotHalf, x + spotHalf + 1, y + spotHalf + 1);
         return r.intersect(0, 0, capW, capH) ? r : null;
     }
@@ -408,19 +420,21 @@ public class CaptureService extends Service {
 
     static String hex(int color) { return String.format(Locale.US, "#%06X", color & 0xFFFFFF); }
 
-    /** The spot and what is around it, with a white line around the spot. */
-    private Bitmap preview(Image img, Rect spot, boolean flip) {
-        Rect r = new Rect(spot.left - 24, spot.top - 12, spot.right + 24, spot.bottom + 12);
+    private static boolean onEdge(Rect s, int x, int y) {
+        return s != null && x >= s.left - 1 && x <= s.right && y >= s.top - 1 && y <= s.bottom
+                && (x == s.left - 1 || x == s.right || y == s.top - 1 || y == s.bottom);
+    }
+
+    /** E and what is around it, with a white line around E and a red one around R. */
+    private Bitmap preview(Image img, Rect spot, Rect revive, boolean flip) {
+        Rect r = new Rect(spot.left - 40, spot.top - 18, spot.right + 40, spot.bottom + 18);
         if (!r.intersect(0, 0, img.getWidth(), img.getHeight())) return null;
         int w = r.width(), h = r.height();
         int[] p = Arrays.copyOf(read(img, r, flip), w * h);
         for (int y = 0; y < h; y++) {
             for (int x = 0; x < w; x++) {
                 int sx = r.left + x, sy = r.top + y;
-                boolean inX = sx >= spot.left - 1 && sx <= spot.right, inY = sy >= spot.top - 1 && sy <= spot.bottom;
-                boolean edge = inX && inY
-                        && (sx == spot.left - 1 || sx == spot.right || sy == spot.top - 1 || sy == spot.bottom);
-                p[y * w + x] = 0xFF000000 | (edge ? 0xFFFFFF : p[y * w + x]);
+                p[y * w + x] = 0xFF000000 | (onEdge(spot, sx, sy) ? 0xFFFFFF : onEdge(revive, sx, sy) ? 0xFF4040 : p[y * w + x]);
             }
         }
         return Bitmap.createBitmap(p, w, h, Bitmap.Config.ARGB_8888);
@@ -451,7 +465,8 @@ public class CaptureService extends Service {
         // wait until the spot keeps the same colour for a moment, so it isn't picked while the button is still popping up
         int color = -1, n = spot.width() * spot.height();
         long since = 0, lastPicture = State.now(), until = State.now() + 3000;
-        boolean steady = false, mixed = false;
+        boolean steady = false, mixed = false, onR = false;
+        Rect revive = reviveInCapture(c);
         while (!steady && State.now() < until) {
             Thread.sleep(30);
             Image img = acquire();
@@ -466,6 +481,8 @@ public class CaptureService extends Service {
                 int[] p = read(img, spot, c.flip);
                 mid = middle(p, n);
                 same = share(p, n, mid);
+                onR = revive != null
+                        && share(read(img, revive, c.flip), revive.width() * revive.height(), mid) >= NEED_PCT;
             } finally {
                 img.close();
             }
@@ -487,6 +504,10 @@ public class CaptureService extends Service {
         }
         Prefs.get(this).edit().putInt(Prefs.ENTER_COLOR, color).apply();
         State.log("Color picked: " + hex(color));
+        if (onR) {
+            toast("Color saved, but R sees it too. If this is Enter Bunker, move R off the button.");
+            return;
+        }
         int red = color >> 16, green = color >> 8 & 0xFF, blue = color & 0xFF;
         toast(green >= 140 && green - red >= 60 && green - blue >= 60
                 ? "Color saved. Enter taps when it sees this color under E."
@@ -503,6 +524,11 @@ public class CaptureService extends Service {
         int gone = 0, goneColor = 0;      // pictures in a row without it, and what was there instead
         int useless = 0;                  // taps in a row after which the colour never went away, not even for a moment
         long goneAt = 0, tapAt = 0, lastPreview = 0;
+        // Revive: R shows the colour as well. It is left alone until E doesn't show the colour anymore, because R can lose
+        // it a moment earlier when the button closes.
+        boolean revive = false, onlyRLogged = false;
+        long reviveAt = 0, onlyRSince = 0;
+        long tapFrom = 0, tapTo = 0;      // the last tap, for the log
         // for the log: when the colour showed up, taps on it, pictures per second, picture age
         long seenAt = 0, fpsFrom = State.now();
         int taps = 0, cuts = 0, fpsCount = 0, fps = 0, lagMs = -1;
@@ -526,9 +552,10 @@ public class CaptureService extends Service {
                 }
                 if (!State.enterOn) {
                     setPaused(true);
-                    color = false;
+                    color = revive = onlyRLogged = false;
                     armed = true;
                     gone = taps = cuts = useless = 0;
+                    onlyRSince = 0;
                     State.spotPct = 0;
                     State.idle(gen, 5000); // until Enter is turned on or a colour is wanted
                     continue;
@@ -538,6 +565,12 @@ public class CaptureService extends Service {
                 Rect spot = spotInCapture(c);
                 if (spot == null || c.color < 0) {
                     State.enterPhase = spot == null ? State.E_NO_SPOT : State.E_NO_COLOR;
+                    State.idle(gen, 300);
+                    continue;
+                }
+                Rect rSpot = reviveInCapture(c);
+                if (c.revive != null && rSpot == null) { // never without R when you wanted R
+                    State.enterPhase = State.E_NO_R;
                     State.idle(gen, 300);
                     continue;
                 }
@@ -557,6 +590,9 @@ public class CaptureService extends Service {
                     }
                     long takenAt = now - Math.max(0, lagMs);
                     try {
+                        int rPct = rSpot == null ? -1
+                                : share(read(img, rSpot, c.flip), rSpot.width() * rSpot.height(), c.color);
+                        State.revivePct = rPct;
                         int n = spot.width() * spot.height();
                         int[] p = read(img, spot, c.flip);
                         int pct = share(p, n, c.color);
@@ -570,9 +606,26 @@ public class CaptureService extends Service {
                             useless = 0;
                             goneColor = middle(p, n);
                         }
+                        if (color && rPct >= NEED_PCT) {
+                            reviveAt = now;
+                            if (!revive) {
+                                revive = true;
+                                State.log(armed ? "Revive showing, not tapped" : "This is Revive: R got the color at most "
+                                        + (now - seenAt) + " ms after E \u00B7 " + taps + (taps == 1 ? " tap" : " taps") + " before that");
+                                if (armed) {
+                                    seenAt = now;
+                                    armed = false;
+                                }
+                            }
+                        } else if (revive && color && now - reviveAt >= REVIVE_OVER_MS) {
+                            revive = false; // only E for a while now: Enter took its place
+                            armed = true;
+                        }
+                        if (rPct < NEED_PCT) onlyRSince = 0;
+                        else if (!color && onlyRSince == 0) onlyRSince = now;
                         if (State.previewWanted && now - lastPreview > 1000) {
                             lastPreview = now;
-                            State.spotPreview = preview(img, spot, c.flip);
+                            State.spotPreview = preview(img, spot, rSpot, c.flip);
                         }
                     } finally {
                         img.close();
@@ -582,13 +635,23 @@ public class CaptureService extends Service {
                 if (!color) {
                     // (a screen that stands still sends no new pictures, so one is enough after a while)
                     if (!armed && gone > 0 && now - goneAt >= (gone >= GONE_PICTURES ? GONE_MS : 250)) {
-                        State.log("Color gone +" + (goneAt - seenAt) + " ms after it showed \u00B7 now " + hex(goneColor)
-                                + " \u00B7 " + taps + (taps == 1 ? " tap" : " taps") + (cuts > 0 ? ", " + cuts + " cut off" : ""));
+                        State.log((revive ? "Revive gone +" : "Color gone +") + (goneAt - seenAt)
+                                + " ms after it showed \u00B7 now " + hex(goneColor) + " \u00B7 " + taps
+                                + (taps == 1 ? " tap" : " taps") + (cuts > 0 ? ", " + cuts + " cut off" : ""));
                         armed = true;
-                        lastTapCut = false;
+                        lastTapCut = revive = false;
                         taps = cuts = 0;
                     }
-                    if (armed) State.enterPhase = State.E_LOOKING;
+                    if (armed) {
+                        boolean wrong = onlyRSince != 0 && now - onlyRSince >= 3000;
+                        State.enterPhase = wrong ? State.E_R_WRONG : State.E_LOOKING;
+                        if (wrong && !onlyRLogged) {
+                            onlyRLogged = true;
+                            State.log("R shows the color while E doesn't, so R is on something green that isn't Revive");
+                        }
+                    }
+                } else if (revive) {
+                    State.enterPhase = State.E_REVIVE;
                 } else {
                     boolean stuck = useless >= STUCK_TAPS;
                     long wait = lastTapCut ? Math.min(c.retryMs, CUT_RETRY_MS) : stuck ? Math.max(c.retryMs, STUCK_RETRY_MS) : c.retryMs;
@@ -606,13 +669,25 @@ public class CaptureService extends Service {
                             cuts++;
                         }
                         String line = first ? "Color seen (" + State.spotPct + "%)" : "Color still there, tapped again";
+                        String note = "";
+                        if (first) {
+                            long mine = service == null ? 0 : service.touch.touchBetween(now - 1000, now);
+                            if (mine > 0) note = " \u00B7 you touched the screen " + (now - mine) + " ms before";
+                        } else if (service != null && !lastTapCut) {
+                            boolean mine = service.touch.touchBetween(tapFrom - 30, tapTo + 30) > 0;
+                            // (while Tap is on, your finger can't always be told from the app's, so then nothing is claimed)
+                            note = mine ? " \u00B7 your finger landed during the last tap"
+                                    : State.tapOn ? "" : " \u00B7 no finger of yours during the last tap";
+                        }
                         if (t != null && t.sentAt > 0) {
+                            tapFrom = t.sentAt;
+                            tapTo = t.doneAt;
                             line += " \u00B7 tap sent +" + (t.sentAt - seenAt) + " ms, done +" + (t.doneAt - seenAt) + " ms";
                         }
                         if (!ok) line += " (cut off)";
                         if (first && lagMs >= 0) line += " \u00B7 picture " + lagMs + " ms old";
                         if (first && fps > 0) line += " \u00B7 " + fps + " fps";
-                        if (!stuck) State.log(line);
+                        if (!stuck) State.log(line + note);
                         if (ok && useless == STUCK_TAPS) {
                             State.log("The color never goes away: E is probably not on the button, or the wrong color was picked");
                         }

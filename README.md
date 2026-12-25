@@ -17,12 +17,14 @@ All four can run at the same time.
 2. Open the app and turn on **PZAautomation (auto touch)** in Accessibility. If the switch is grey (Android 13 and newer), use **Open App info**, then the ⋮ menu > *Allow restricted settings*. If the app says it is on but not running, turn it off and on again.
 3. Tap **Show the panel over the game** and open Roblox.
 4. On the panel tap **Set positions**. Drag **H** to the bunker skill, **J** to the joystick and **J→** to where the thumb should go.
-5. Drag **E** onto the Enter Bunker button. Its little window must be on plain green, not on a letter, and on a part of the button that **Revive** never covers. While **Enter Bunker** is showing, tap **Pick color**. Then tap **Done**.
+5. Drag **E** onto the Enter Bunker button. Its little window must be on plain green, not on a letter. While **Enter Bunker** is showing, tap **Pick color**. Then tap **Done**.
 6. Turn on Hold, Walk and Enter. Android asks for screen capture the first time you turn Enter on. The panel hides until you answer. **A single app > Roblox** is best, because then the panel is never in the picture.
 
-**Check it once when you die:** Enter only knows the color under E. If Revive also covers that spot, it gets tapped too.
+**Revive:** Enter only knows the color under E, so it also taps Revive when that button covers E. To stop that, turn on **R** in Set positions while Revive is showing, and put it where only Revive is green: right next to the Enter button, but still inside Revive. When E and R both show the color, nothing is tapped. R must not touch the Enter button, or Enter never taps.
 
-Keep the panel off E while playing, otherwise the taps land on the panel.
+Keep the panel off E and R while playing, otherwise the taps land on the panel.
+
+The Set positions window can be folded with **—**, so you can see the game while you drag the markers.
 
 ## Panel
 

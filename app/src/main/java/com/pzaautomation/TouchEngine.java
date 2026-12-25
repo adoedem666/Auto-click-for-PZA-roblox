@@ -185,10 +185,38 @@ final class TouchEngine {
      * And while something is held, the app itself never puts down a new first finger, so then it is yours in any case.
      */
     void screenTouch(int deviceId, long time) {
-        if (deviceId <= 0 && !(holding && time - pressedAt > OWN_PRESS)) return;
+        if (deviceId <= 0 && !(holding && time - pressedAt > OWN_PRESS)) {
+            // Only for the log. With Enter alone the app puts down exactly one finger per tap, so any other one is yours.
+            if (!State.tapOn && !holding) {
+                long p = pressedAt;
+                if (time >= p - 5 && time - p < 60 && ownNoted != p) ownNoted = p; else noteTouch(time);
+            }
+            return;
+        }
+        noteTouch(time);
         State.pausedUntil = State.now() + AFTER_TOUCH;
         lost = true;
         poke();
+    }
+
+    // your last touches, only for the log: did your finger get in the way of an Enter tap?
+    private final long[] touches = new long[8];
+    private int touchCount = 0;
+    private long ownNoted = -1;
+
+    private void noteTouch(long time) {
+        synchronized (touches) {
+            touches[touchCount++ % touches.length] = time;
+        }
+    }
+
+    /** Your last touch between these two times (State.now), or 0. */
+    long touchBetween(long from, long to) {
+        long last = 0;
+        synchronized (touches) {
+            for (long t : touches) if (t >= from && t <= to && t > last) last = t;
+        }
+        return last;
     }
 
     /** Forget the fingers you took away. They are not lifted: for the game they are gone already. */
