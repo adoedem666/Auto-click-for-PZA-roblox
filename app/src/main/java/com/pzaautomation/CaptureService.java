@@ -82,10 +82,10 @@ public class CaptureService extends Service {
      */
     private static final int NEAR_EXACT = 12, FADE_MAX_MS = 100;
     /**
-     * R doesn't see Give up anymore, but E still shows the colour. Hold, Walk and Tap go on after the first time. Enter is
-     * not tapped before the second (longer than the countdown), because Give up may just have changed its look.
+     * R doesn't see Give up anymore, but E still shows the colour: Enter is not tapped before this (longer than the
+     * countdown), because Give up may just have changed its look.
      */
-    private static final int REVIVE_OVER_MS = 600, REVIVE_MAX_MS = 25_000;
+    private static final int REVIVE_MAX_MS = 25_000;
     /** After this many taps in a row without one picture that doesn't show the colour, E is probably not on the button. */
     private static final int STUCK_TAPS = 5, STUCK_RETRY_MS = 2000;
     /** Size of the spot (dp). The marker E has a window of about this size. */
@@ -587,7 +587,6 @@ public class CaptureService extends Service {
                 boolean noR = c.revive != null && rSpot == null; // never without R when you wanted R
                 if (spot == null || c.color < 0 || noR) {
                     revive = false;
-                    State.setReviveShowing(false);
                     State.enterPhase = spot == null ? State.E_NO_SPOT : c.color < 0 ? State.E_NO_COLOR : State.E_NO_R;
                     State.idle(gen, 300);
                     continue;
@@ -635,7 +634,6 @@ public class CaptureService extends Service {
                         }
                         if (color && grey) {
                             reviveAt = now;
-                            State.setReviveShowing(true);
                             if (!revive) {
                                 revive = true;
                                 State.log(armed ? "Revive showing, not tapped" : "This is Revive: Give up showed at most "
@@ -646,12 +644,9 @@ public class CaptureService extends Service {
                                     armed = false;
                                 }
                             }
-                        } else if (revive && color && now - reviveAt >= REVIVE_OVER_MS) {
-                            State.setReviveShowing(false);
-                            if (now - reviveAt >= REVIVE_MAX_MS) {
-                                revive = false;
-                                armed = true;
-                            }
+                        } else if (revive && color && now - reviveAt >= REVIVE_MAX_MS) {
+                            revive = false;
+                            armed = true;
                         }
                         if (!grey) onlyRSince = 0;
                         else if (!color && onlyRSince == 0) onlyRSince = now;
@@ -672,7 +667,6 @@ public class CaptureService extends Service {
                                 + (taps == 1 ? " tap" : " taps") + (cuts > 0 ? ", " + cuts + " cut off" : ""));
                         armed = true;
                         lastTapCut = revive = false;
-                        State.setReviveShowing(false);
                         taps = cuts = 0;
                     }
                     if (armed) {

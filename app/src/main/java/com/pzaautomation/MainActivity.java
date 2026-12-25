@@ -306,8 +306,8 @@ public class MainActivity extends Activity {
                         + "4. Tap Done, then turn on Hold, Walk and Enter." },
                 { "Enter and Revive", "Revive has the same green in the same place as Enter Bunker, so E alone can't tell them "
                         + "apart. Turn on R in Set positions and put it on the plain grey of the Give up button, which only "
-                        + "shows together with Revive. While R sees that grey, Enter is never tapped, and Hold, Walk and Tap "
-                        + "wait until Revive is gone. This works while Enter is on." },
+                        + "shows together with Revive. While R sees that grey, Enter is never tapped. Hold, Walk and Tap keep "
+                        + "running." },
                 { "Panel", "Tap a card to turn it on or off. Green is running, orange is on but can't work right now, grey is "
                         + "off. \u2014 shrinks the panel to a small bar, the round \u2304 button opens it again, \u283F drags "
                         + "it, and \u2715 stops everything." },

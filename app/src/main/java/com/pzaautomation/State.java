@@ -38,15 +38,6 @@ public final class State {
     public static volatile int spotPct = 0;
     /** How much of the spot under R has the grey of Give up (percent), -1 = R is off. */
     public static volatile int revivePct = -1;
-    /** Revive is showing: Hold, Walk and Tap let go until it is gone. Only the capture engine turns it on. */
-    public static volatile boolean reviveShowing = false;
-
-    public static void setReviveShowing(boolean on) {
-        if (reviveShowing == on) return;
-        reviveShowing = on;
-        if (!on) pausedUntil = now() + 500; // give the game a moment to come back
-        wake();
-    }
 
     /** Latest picture of the spot and what is around it, only made while someone looks at it. */
     public static volatile Bitmap spotPreview = null;
@@ -73,7 +64,6 @@ public final class State {
         enterPhase = E_LOOKING;
         if (on) enterTaps = 0;
         enterOn = on;
-        reviveShowing = false; // nobody watches for the end of it anymore
         log("Enter " + onOff(on));
         wake();
     }

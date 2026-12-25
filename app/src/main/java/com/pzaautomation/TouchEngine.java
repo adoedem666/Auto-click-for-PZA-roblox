@@ -33,6 +33,10 @@ import java.util.List;
  *    as fine, but nothing in it reaches the game, not even an Enter tap, until something is pressed anew. In 1.14 that
  *    stopped everything for good. So the panel tells this class about your touches, see {@link #screenTouch}.
  *
+ * And one about the game: when several fingers leave at the same moment, it only notices the first one, and the others
+ * stay pressed for it, for good. So Hold and Walk are lifted one by one, {@link #LIFT_GAP} ms apart, the last one pressed
+ * first. (When you touch the game, Android takes them all away at once. Nothing can be done about that here.)
+ *
  * Long press mode: a backup for phones that still cut the joined press. One long press at a time, pressed again shortly
  * before it ends.
  */
@@ -47,6 +51,8 @@ final class TouchEngine {
     private static final long SLIDE = 40;
     /** See the class description. */
     private static final long JOIN_GAP = 1;
+    /** Time between lifting one held finger and the next, see the class description. */
+    private static final long LIFT_GAP = 50;
     /** Android dropped Hold / Walk, most likely because you touched the screen: wait before pressing again. */
     private static final long AFTER_TOUCH = 500;
     /** You let go of the app's own panel: go on almost right away. */
@@ -316,7 +322,7 @@ final class TouchEngine {
 
     /** The fingers that should be down right now: {x, y, slide to x, slide to y}. */
     private int[][] wanted(Cfg c) {
-        if (State.now() < State.pausedUntil || panelTouched() || asking || State.reviveShowing) return NONE;
+        if (State.now() < State.pausedUntil || panelTouched() || asking) return NONE;
         boolean hold = State.holdOn && c.hold.length > 0;
         boolean walk = State.walkOn && c.walk != null;
         if (c == wantedCfg && hold == wantedHold && walk == wantedWalk) return wantedLast;
@@ -408,7 +414,7 @@ final class TouchEngine {
     private boolean tapWasOn = false;
 
     private boolean tapping(Cfg c) {
-        boolean on = State.tapOn && c.taps.length > 0 && !panelTouched() && !asking && !State.reviveShowing;
+        boolean on = State.tapOn && c.taps.length > 0 && !panelTouched() && !asking;
         if (on && !tapWasOn) {
             tapDue = State.now();
             tapNext = 0;
@@ -519,11 +525,23 @@ final class TouchEngine {
 
     /** Lift every finger (mode change or shutdown). */
     private void letGo() throws InterruptedException {
-        if (!down.isEmpty()) {
+        while (!down.isEmpty()) { // one by one, see the class description
             GestureDescription.Builder b = new GestureDescription.Builder();
-            for (Finger f : down) b.addStroke(f.stroke.continueStroke(at(f.x, f.at[3]), 0, 1, false));
+            List<Finger> next = new ArrayList<>();
+            int last = down.size() - 1;
+            for (int i = 0; i < last; i++) {
+                Finger f = down.get(i);
+                int x = next.isEmpty() ? f.otherX() : f.x;
+                Path p = at(f.x, f.at[3]);
+                if (x != f.x) p.lineTo(x, f.at[3]);
+                StrokeDescription s = f.stroke.continueStroke(p, 0, LIFT_GAP, true);
+                b.addStroke(s);
+                next.add(new Finger(f.at, x, s));
+            }
+            Finger f = down.get(last);
+            b.addStroke(f.stroke.continueStroke(at(f.x, f.at[3]), 0, 1, false));
             down.clear();
-            await(send(b.build()), 1000, false);
+            if (await(send(b.build()), 1000, false) == DONE) down.addAll(next);
         }
         if (live != null) {
             liftLong();
@@ -601,20 +619,26 @@ final class TouchEngine {
         }
         int added = 0;
         for (boolean h : has) if (!h) added++;
-        if (added > 0 && added < want.length && idsUsed + added > FINGER_IDS) {
-            // no free finger numbers: press everything anew. Not a joined piece, so Android swaps old for new at once
-            down.clear();
-            keep = new boolean[0];
-            Arrays.fill(has, false);
-            added = want.length;
-            idsUsed = 0;
+        if (added > 0 && !down.isEmpty() && idsUsed + added > FINGER_IDS) {
+            // no free finger numbers: lift everything first, then it is pressed anew
+            want = NONE;
+            has = new boolean[0];
+            Arrays.fill(keep, false);
+            added = 0;
+        }
+        // one by one: only the last finger is lifted now, the others that have to go stay down for this piece
+        int lift = -1;
+        boolean more = false;
+        for (int i = keep.length - 1; i >= 0; i--) {
+            if (keep[i]) continue;
+            if (lift < 0) lift = i; else keep[i] = more = true;
         }
         boolean sliding = false;
         for (int j = 0; j < want.length; j++) sliding |= !has[j] && slides(want[j]);
         int strokes = down.size() + added + (enter != null ? 1 : 0);
         long from = down.isEmpty() ? 0 : JOIN_GAP;
 
-        long length = want.length == 0 ? 1 : sliding ? SLIDE
+        long length = more ? LIFT_GAP : want.length == 0 ? 1 : sliding ? SLIDE
                 : State.enterOn ? PIECE_READY : PIECE_CALM;
         if (enter != null) length = Math.max(length, from + enter.ms);
         Taps taps = null;
@@ -647,9 +671,8 @@ final class TouchEngine {
         }
         if (enter != null) b.addStroke(new StrokeDescription(at(enter.x, enter.y), from, enter.ms));
         addTaps(b, c, taps);
-        for (int i = 0; i < keep.length; i++) {
-            if (keep[i]) continue;
-            Finger f = down.get(i);
+        if (lift >= 0) {
+            Finger f = down.get(lift);
             b.addStroke(f.stroke.continueStroke(at(f.x, f.at[3]), 0, 1, false));
         }
 
