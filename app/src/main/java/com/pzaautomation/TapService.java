@@ -1,7 +1,10 @@
 package com.pzaautomation;
 
 import android.accessibilityservice.AccessibilityService;
+import android.content.BroadcastReceiver;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.graphics.Canvas;
@@ -74,10 +77,18 @@ public class TapService extends AccessibilityService {
         alive = true;
         instance = this;
         State.log("Touch service on" + (Prefs.get(this).getBoolean(Prefs.LONG_MODE, false) ? " (Long press mode)" : ""));
+        IntentFilter f = new IntentFilter(Intent.ACTION_SCREEN_OFF);
+        f.addAction(Intent.ACTION_USER_PRESENT);
+        registerReceiver(screenOff, f);
         if (Prefs.get(this).getBoolean(Prefs.PANEL_SHOWN, false)) showPanel();
     }
 
-    @Override public void onAccessibilityEvent(AccessibilityEvent event) { }
+    /** Only "another window opened" arrives here (see accessibility_config), and only the name of its app is used. */
+    @Override
+    public void onAccessibilityEvent(AccessibilityEvent event) {
+        if (event.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || event.getPackageName() == null) return;
+        if (event.isFullScreen()) appOpened(event.getPackageName().toString());
+    }
 
     @Override public void onInterrupt() { }
 
@@ -99,6 +110,7 @@ public class TapService extends AccessibilityService {
         instance = null;
         State.stopAll();
         touch.stop();
+        try { unregisterReceiver(screenOff); } catch (Exception ignored) { }
         main.post(this::removeAllOverlays);
     }
 
@@ -314,7 +326,15 @@ public class TapService extends AccessibilityService {
         public boolean dispatchTouchEvent(MotionEvent e) {
             int a = e.getActionMasked();
             if (a == MotionEvent.ACTION_OUTSIDE) {
-                touch.screenTouch(e.getDeviceId(), e.getEventTime());
+                int device = e.getDeviceId();
+                long time = e.getEventTime();
+                if (!layerOn) {
+                    touch.screenTouch(device, time);
+                } else { // the layer hears about the same touch at about the same moment
+                    main.postDelayed(() -> {
+                        if (layer == null || !layer.caught(time)) touch.screenTouch(device, time);
+                    }, 30);
+                }
                 return true;
             }
             if (a == MotionEvent.ACTION_DOWN) {
@@ -330,6 +350,115 @@ public class TapService extends AccessibilityService {
     /** Android also tells this window that a finger went down somewhere else (not where). */
     private static void watchTouches(WindowManager.LayoutParams lp) {
         lp.flags |= WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH;
+    }
+
+    // ================================================================== the invisible layer that catches your touches
+
+    private TouchLayer layer;
+    private boolean layerOn = false;
+    /** The holes don't work on this phone, so the app's own presses would never reach the game. */
+    private boolean layerBroken = false;
+    /** Something else is in front of the game (or the screen is off): there the layer must never be in the way. */
+    private boolean away = false;
+    private boolean wasBusy = false;
+    /** The app that was opened last, and the one that was in front when Hold, Walk or Tap was turned on. */
+    private String front, game;
+    private int holesVersion = -1;
+    private long layerLogAt = -1_000_000, layerHintAt = -1_000_000;
+
+    private final BroadcastReceiver screenOff = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context c, Intent i) {
+            away = Intent.ACTION_SCREEN_OFF.equals(i.getAction()) || game == null || !game.equals(front);
+            updateLayer();
+        }
+    };
+
+    private void appOpened(String app) {
+        if (app.equals(getPackageName()) || app.equals("com.android.systemui")) return;
+        front = app;
+        if (app.startsWith("com.roblox.")) game = app;
+        away = !app.equals(game);
+        updateLayer();
+    }
+
+    /** Added before the panel, so the panel is always above it. */
+    private void addLayer() {
+        if (layer != null || !TouchLayer.supported()) return;
+        TouchLayer l = new TouchLayer(this, new TouchLayer.Listener() {
+            @Override public void onTouched() { layerTouched(); }
+
+            @Override
+            public void onOwnPress() {
+                if (layerBroken) return;
+                layerBroken = true;
+                State.log("The layer caught the app's own press, so it is off now. Touching the game can get buttons stuck");
+                updateLayer();
+                touch.screenTouch(1, State.now()); // that press didn't reach the game: press again
+            }
+        });
+        l.setVisibility(View.GONE);
+        WindowManager.LayoutParams lp = overlayParams(0, 0, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        if (Build.VERSION.SDK_INT >= 30) {
+            lp.setFitInsetsTypes(0);
+            lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+        }
+        lp.setTitle("PZAautomation layer");
+        try {
+            wm.addView(l, lp);
+            layer = l;
+            holesVersion = -1;
+        } catch (Exception e) {
+            CrashLog.note(this, "layer", e);
+        }
+    }
+
+    private void removeLayer() {
+        if (layer == null) return;
+        try { wm.removeView(layer); } catch (Exception ignored) { }
+        layer = null;
+        layerOn = false;
+    }
+
+    /** Show the layer only while it is needed: something is pressed, in the game, and the panel is there to turn it off. */
+    private void updateLayer() {
+        boolean busy = State.holdOn || State.walkOn || State.tapOn;
+        if (busy && !wasBusy) { // you turned it on here, so this is the game
+            game = front;
+            away = false;
+        }
+        wasBusy = busy;
+        if (layer == null) return;
+        SharedPreferences sp = Prefs.get(this);
+        boolean on = busy && !away && !layerBroken && !asking && !markersVisible && !panelHiddenForEdit
+                && !MainActivity.inFront && sp.getBoolean(Prefs.BLOCK, true);
+        if (on && (!layerOn || holesVersion != Prefs.version())) {
+            holesVersion = Prefs.version();
+            layer.setHoles(Prefs.presses(sp), realSize());
+        }
+        if (on == layerOn) return;
+        layerOn = on;
+        layer.setVisibility(on ? View.VISIBLE : View.GONE);
+    }
+
+    /** Switched on or off in the app. */
+    void layerSwitched() {
+        layerBroken = false;
+        updateLayer();
+    }
+
+    private void layerTouched() {
+        long now = State.now();
+        if (now - layerLogAt > 5000) {
+            layerLogAt = now;
+            State.log("You touched the screen: the layer caught it, nothing was interrupted");
+        }
+        boolean revive = State.enterOn && State.enterPhase == State.E_REVIVE;
+        if (now - layerHintAt > (revive ? 4000 : 600_000)) {
+            layerHintAt = now;
+            toast(revive ? "To tap Revive yourself, first turn off Hold, Walk and Tap on the panel."
+                    : "Your touches don't reach the game while Hold, Walk or Tap is on. Turn them off on the panel to play by hand.");
+        }
     }
 
     // ================================================================== Android's screen capture question
@@ -350,6 +479,7 @@ public class TapService extends AccessibilityService {
         int v = asking ? View.GONE : View.VISIBLE;
         if (panel != null) panel.setVisibility(v);
         if (mini != null) mini.setVisibility(v);
+        updateLayer();
     }
 
     // ================================================================== panel
@@ -414,6 +544,8 @@ public class TapService extends AccessibilityService {
         main.post(() -> {
             if (panel != null && !minimized && !panelHiddenForEdit) panel.requestLayout();
             if (mini != null) mini.post(() -> keepOnScreen(mini, lpMini));
+            holesVersion = -1; // the screen has another size now
+            updateLayer();
         });
     }
 
@@ -438,6 +570,7 @@ public class TapService extends AccessibilityService {
             panelLp = overlayParams(sp.getInt(Prefs.PANEL_X, dp(12)), sp.getInt(Prefs.PANEL_Y, dp(40)),
                     dp(300), ViewGroup.LayoutParams.WRAP_CONTENT);
             watchTouches(panelLp);
+            addLayer();
             applyAsking();
             makeDraggable(title, panel, panelLp, () -> { keepOnScreen(panel, panelLp); savePanelPos(); });
             try {
@@ -690,9 +823,11 @@ public class TapService extends AccessibilityService {
         }
         panelHiddenForEdit = false;
         panel = null;
+        removeLayer();
     }
 
     private void updatePanel() {
+        updateLayer();
         if (panel == null) return;
         if (panelHiddenForEdit) return;
         Status[] st = statuses();

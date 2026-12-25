@@ -134,6 +134,20 @@ public final class Prefs {
     /** The captured picture is upside down (rare). */
     public static final String FLIP = "flip";
 
+    // ------------------------------------------------------------------ your touches
+    /** Keep your touches out of the game while Hold, Walk or Tap is on (TouchLayer). */
+    public static final String BLOCK = "block_touches";
+
+    /** Everywhere the app puts a finger down: E, H, T and J (screen coordinates). */
+    public static List<int[]> presses(SharedPreferences sp) {
+        List<int[]> out = new ArrayList<>(points(sp, HOLD));
+        out.addAll(points(sp, TAP));
+        int[] e = enterSpot(sp), w = walk(sp);
+        if (e != null) out.add(e);
+        if (w != null) out.add(new int[] { w[0], w[1] });
+        return out;
+    }
+
     // ------------------------------------------------------------------ Hold
     /** Backup way of holding: one long press at a time instead of a joined press. Only you turn it on. */
     public static final String LONG_MODE = "long_mode";

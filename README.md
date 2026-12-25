@@ -50,9 +50,7 @@ Up to 1.15 Enter compared the text on the button with saved samples. In high wav
 
 **Hold and Walk** are one endless press, sent to Android in short joined pieces. Up to 1.13 Android cut that press again and again. The cause was in the app, not in the phones: taps started at the very first moment of a piece, and pieces in which no finger moved count as cancelled. `TouchEngine` explains the rules it follows now. The old workaround, Long press mode, is still there as a backup, but it never turns on by itself anymore. In that mode Hold and Walk let go very briefly at every Enter tap.
 
-**Letting go** happens one finger at a time, 0.05 s apart, the last one pressed first. The game seems to notice only the first finger when several leave at the same moment, and keeps the others pressed.
-
-**Touching the screen yourself** makes Android drop the app's fingers. Hold and Walk press again after half a second. While you touch the app's own panel, it makes no new Hold, Walk or Tap touches, so its buttons work.
+**Touching the screen yourself:** in one window Android allows either your finger or the app's. When you touch the game, it takes all the app's fingers away at once. The game only notices the first one and keeps the others pressed, for good. So while Hold, Walk or Tap is on, an invisible layer over the game catches your touches (Android 13 and newer). It has small holes where the app itself presses (E, H, T and J). The panel lies above it and keeps working. Turn Hold, Walk and Tap off to play by hand or to tap Revive. The layer also goes away in other apps and when the screen turns off, and it can be turned off under Advanced (**Block my touches**). To know when another app opens, the service gets the name of the app that is opened, nothing else.
 
 ## Build
 

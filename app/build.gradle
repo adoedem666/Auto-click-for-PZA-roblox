@@ -10,8 +10,8 @@ android {
         applicationId "com.pzaautomation"
         minSdk 26
         targetSdk 34
-        versionCode 22
-        versionName "1.19 test"
+        versionCode 23
+        versionName "1.20"
     }
 
     // Every APK is signed with the SAME key, so it installs over an older version and keeps the settings.

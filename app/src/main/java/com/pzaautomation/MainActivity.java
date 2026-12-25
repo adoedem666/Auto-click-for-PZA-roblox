@@ -65,6 +65,8 @@ public class MainActivity extends Activity {
     private Bitmap shownBitmap;
     private int shownLogVersion = -1;
     private boolean resumed = false;
+    /** This screen is open (the touch layer must not be in its way). */
+    static volatile boolean inFront = false;
 
     /** Numbers and switches that can also be changed in the panel: updated in refresh(). */
     private final List<Object[]> steppers = new ArrayList<>();
@@ -276,6 +278,14 @@ public class MainActivity extends Activity {
         Section adv = section(list, "Advanced", "Only needed when something doesn't work", true);
         stepper(adv.body, "Look at the spot every", "Shortest time between two looks. Lower reacts faster, higher saves "
                 + "battery.", Prefs.CHECK_MS, Prefs.D_CHECK_MS, Prefs.CHECK_STEPS, " ms");
+        if (TouchLayer.supported()) {
+            toggle(adv.body, "Block my touches", "While Hold, Walk or Tap is on, an invisible layer catches your touches, because "
+                    + "touching the game then can leave buttons stuck. To play by hand, turn those three off on the panel.",
+                    Prefs.BLOCK, true, on -> {
+                        TapService ts = TapService.instance;
+                        if (ts != null) ts.layerSwitched();
+                    });
+        }
         toggle(adv.body, "Picture is upside down", "Turn on only if the picture under \"What E sees\" is upside down.", Prefs.FLIP, false);
         toggle(adv.body, "Long press mode (backup)", "Leave this off. Turn it on only if Hold or Walk keeps letting go while "
                 + "you don't touch the screen. It uses one long press at a time, so Hold and Walk let go very briefly at every "
@@ -311,9 +321,13 @@ public class MainActivity extends Activity {
                 { "Panel", "Tap a card to turn it on or off. Green is running, orange is on but can't work right now, grey is "
                         + "off. \u2014 shrinks the panel to a small bar, the round \u2304 button opens it again, \u283F drags "
                         + "it, and \u2715 stops everything." },
-                { "Touching the screen yourself", "Android drops the app's fingers when you touch the screen. Hold and Walk press "
-                        + "again after half a second, so keep your hands off while it matters." },
-                { "Privacy", "The screen capture is only used to look at the color under E. No picture is saved or sent anywhere." },
+                { "Touching the screen yourself", "When you touch the game, Android takes the app's fingers away and the game can keep "
+                        + "buttons stuck. So while Hold, Walk or Tap is on, an invisible layer catches your touches (Android 13 "
+                        + "and newer) and the game doesn't react to you. Turn those three off on the panel to play by hand or to "
+                        + "tap Revive." },
+                { "Privacy", "The screen capture is only used to look at the colors under E and R. No picture is saved or sent "
+                        + "anywhere. The app is also told the name of an app that opens, so the invisible layer stays out of "
+                        + "other apps." },
         };
         for (int i = 0; i < tips.length; i++) {
             text(help.body, tips[i][0], 13, TXT, true).setPadding(0, i == 0 ? 0 : dp(12), 0, dp(2));
@@ -332,14 +346,14 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        resumed = true;
+        resumed = inFront = true;
         updatePreviewWanted();
         h.post(refresher);
     }
 
     @Override
     protected void onPause() {
-        resumed = false;
+        resumed = inFront = false;
         updatePreviewWanted();
         h.removeCallbacks(refresher);
         super.onPause();
